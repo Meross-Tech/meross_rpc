@@ -202,6 +202,16 @@
           }
         }
       }
+    },
+    "button": {
+      "identify": {
+        "name": "Identify (press device button first)"
+      }
+    }
+  },
+  "exceptions": {
+    "identify_failed": {
+      "message": "Could not confirm Identify. Press the device's physical button to wake it, then click Identify again. If it still fails, check the Bluetooth connection."
     }
   }
 }

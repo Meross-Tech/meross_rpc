@@ -41,6 +41,7 @@ from .const import (
 from .parser import MerossAdvertisement
 from .protocol import (
     HistorySample,
+    MerossFrameBuffer,
     build_heartbeat_frame,
     build_humi_history_count_frame,
     build_humi_history_data_frame,
@@ -48,9 +49,11 @@ from .protocol import (
     build_temp_history_count_frame,
     build_temp_history_data_frame,
     iter_tlvs,
+    parse_ack_code,
     parse_ack_success,
     parse_history_count,
     parse_history_samples,
+    response_matches,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -445,6 +448,14 @@ class MerossBLEDevice:
             MEROSS_CHAR_NOTIFY,
         )
 
+    def _last_service_info(self) -> bluetooth.BluetoothServiceInfoBleak | None:
+        """从HA缓存取最近的可连接广播，未绑定HA或无缓存时返回None。"""
+        if self._hass is None:
+            return None
+        return bluetooth.async_last_service_info(
+            self._hass, self.address, connectable=True
+        )
+
     def _adv_is_fresh(self) -> bool:
         info = self._last_service_info()
         if info is not None:
@@ -690,10 +701,10 @@ class MerossBLEDevice:
             frame.hex(),
         )
         raw = await self._request_raw(frame)
-        # No notify still counts as success for identify (device may not ACK)
+        # 未收到业务ACK不能确认执行成功；上层按钮/添加向导据此提示重试。
         if not raw:
             _LOGGER.debug("%s: Identify write done (no notify ACK)", self.address)
-            return True
+            return False
         ok = parse_ack_success(raw)
         _LOGGER.debug(
             "%s: Identify write done ack_ok=%s notify=%s",
@@ -939,10 +950,17 @@ class MerossBLEDevice:
         client = await self._async_establish_connection()
         notify = asyncio.Event()
         payload_box: dict[str, bytes] = {}
+        frames = MerossFrameBuffer()
 
         def _on_notify(_handle: int, data: bytearray) -> None:
-            payload_box["data"] = bytes(data)
-            notify.set()
+            for response in frames.feed(data):
+                if (
+                    not notify.is_set()
+                    and response_matches(response, frame[2], frame[6])
+                    and parse_ack_code(response) is not None
+                ):
+                    payload_box["data"] = response
+                    notify.set()
 
         try:
             await self._async_start_notify(client, _on_notify)
@@ -952,7 +970,8 @@ class MerossBLEDevice:
         finally:
             with contextlib.suppress(Exception):
                 await client.stop_notify(MEROSS_CHAR_NOTIFY)
-            await client.disconnect()
+            with contextlib.suppress(Exception):
+                await client.disconnect()
 
     async def _exchange(
         self,

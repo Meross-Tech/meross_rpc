@@ -619,7 +619,9 @@ class RefossConfigFlow(ConfigFlow, domain=DOMAIN):
                 f"Could not find Meross BLE device with address {discovery.address}"
             )
         device = create_device(ble_device, discovery.model)
-        await device.identify()
+        identify_success = await device.identify()
+        if not identify_success:
+            raise MerossBLEError("Identify was not acknowledged by the device")
         LOGGER.info("%s: Identify sent on HA bind (user confirmed)", discovery.address)
 
     def _async_create_ble_entry(

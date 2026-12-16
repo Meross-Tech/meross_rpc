@@ -40,7 +40,6 @@ def _async_remove_legacy_ble_entities(hass: HomeAssistant, entry: ConfigEntry) -
         return
     registry = er.async_get(hass)
     for domain, unique_suffix in (
-        (Platform.BUTTON, "identify"),
         (Platform.SENSOR, "rssi"),
         (Platform.BINARY_SENSOR, "vibration"),
     ):
@@ -55,20 +54,24 @@ PLATFORMS_BY_MODEL: dict[MerossModel, list[Platform]] = {
     MerossModel.MS120: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
+        Platform.BUTTON,
     ],
     MerossModel.MS220: [
         Platform.BINARY_SENSOR,
         Platform.SENSOR,
         Platform.EVENT,
+        Platform.BUTTON,
     ],
     MerossModel.MS420: [
         Platform.BINARY_SENSOR,
         Platform.SENSOR,
+        Platform.BUTTON,
     ],
     MerossModel.MS700: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
         Platform.EVENT,
+        Platform.BUTTON,
     ],
 }
 

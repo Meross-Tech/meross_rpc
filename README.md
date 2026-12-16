@@ -61,6 +61,13 @@ The device must already be on the same network as Home Assistant. Enter its host
 
 Home Assistant needs a Bluetooth adapter or an [ESPHome Bluetooth proxy](https://www.home-assistant.io/integrations/bluetooth/). Keep the device nearby during setup, then pick it from the discovered list.
 
+MS120, MS220, MS420, and MS700 expose an **Identify** button on their Home Assistant device page. Press the
+device's physical button to wake it, then press **Identify** in Home Assistant to
+make it beep or flash. A rejected command, connection failure, or missing
+acknowledgement is reported as an error. The button remains registered after
+reloading the integration. This uses the existing Identify command, which also
+notifies the firmware that the device is paired with Home Assistant.
+
 ## Supported devices
 
 | Model | Connection | Notes |

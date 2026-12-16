@@ -122,12 +122,68 @@ def iter_tlvs(payload: bytes) -> list[tuple[int, bytes]]:
     return results
 
 
-def parse_ack_success(payload: bytes) -> bool:
-    """Return True if Notify payload looks like a successful TAG_ACK frame."""
+def parse_ack_code(payload: bytes) -> int | None:
+    """读取ACK错误码；兼容旧固件1字节及文档规定的2字节大端编码。"""
     for tag, value in iter_tlvs(payload):
-        if tag == TAG_ACK and value == bytes([ACK_SUCCESS]):
-            return True
-    return False
+        if tag == TAG_ACK and len(value) in (1, 2):
+            return int.from_bytes(value, "big")
+    return None
+
+
+def parse_ack_success(payload: bytes) -> bool:
+    """只有明确收到成功码才返回True；空响应、非法长度均不算成功。"""
+    return parse_ack_code(payload) == ACK_SUCCESS
+
+
+def response_matches(payload: bytes, subdev_type: int, msg_id: int) -> bool:
+    """校验完整响应的帧长度、CRC、设备类型及消息号，过滤无关Notify。"""
+    if len(payload) < 11 or payload[:2] != FRAME_HEAD or payload[-2:] != FRAME_TAIL:
+        return False
+    if len(payload) != int.from_bytes(payload[3:5], "big") + 9:
+        return False
+    if payload[2] != subdev_type or payload[6] != msg_id:
+        return False
+    if crc16_ccitt_false(payload[5:-4]) != int.from_bytes(payload[-4:-2], "big"):
+        return False
+    # 不接受被截断的TLV，即使它前面的某项恰好是成功ACK。
+    offset = 7
+    end = len(payload) - 4
+    while offset + 3 <= end:
+        offset += 3 + int.from_bytes(payload[offset + 1 : offset + 3], "big")
+    return offset == end
+
+
+class MerossFrameBuffer:
+    """拼接GATT分片并拆出完整帧；每条连接使用独立实例。"""
+
+    def __init__(self) -> None:
+        self._buffer = bytearray()
+
+    def feed(self, data: bytes | bytearray) -> list[bytes]:
+        """一次Notify可能是半帧或多帧；保留未收完的部分供下次拼接。"""
+        self._buffer.extend(data)
+        frames: list[bytes] = []
+        while self._buffer:
+            start = self._buffer.find(FRAME_HEAD)
+            if start < 0:
+                self._buffer[:] = self._buffer[-1:] if self._buffer[-1] == 0x55 else b""
+                break
+            del self._buffer[:start]
+            if len(self._buffer) < 5:
+                break
+            size = int.from_bytes(self._buffer[3:5], "big") + 9
+            if size < 11:
+                del self._buffer[0]
+                continue
+            if len(self._buffer) < size:
+                break
+            frame = bytes(self._buffer[:size])
+            if frame[-2:] != FRAME_TAIL:
+                del self._buffer[0]
+                continue
+            del self._buffer[:size]
+            frames.append(frame)
+        return frames
 
 
 def parse_history_count(payload: bytes, expected_tag: int) -> int | None:
