@@ -3,7 +3,7 @@
 
 # Meross
 
-Official Home Assistant integration for [Meross](https://www.meross.com/) devices.
+This Meross integration for Home Assistant is developed and maintained by Meross. Our product and engineering teams provide compatibility and security updates for new Meross firmware and Home Assistant releases.
 
 - Home Assistant **2025.2.5** or later
 - Local control over **Wi-Fi (RPC)** and **Bluetooth**
@@ -11,17 +11,24 @@ Official Home Assistant integration for [Meross](https://www.meross.com/) device
 
 ## Installation
 
-Install with HACS (recommended) or copy the files manually. Restart Home Assistant after either method.
+Install through **Marketplace (HACS)** (recommended) or copy the files manually. Restart Home Assistant after either method.
 
-### Option A: HACS
+### Option A: Via Marketplace (HACS)
 
-This repository is not in the HACS default store yet. Add it as a custom repository:
+Open **Marketplace** from the Home Assistant sidebar (shown as **HACS** in older versions), then search for **Meross** and select the integration from **Meross-Tech/meross_rpc**.
 
-1. Open **HACS → Integrations**
-2. Menu (⋮) → **Custom repositories**
-3. Repository: `https://github.com/Meross-Tech/meross_rpc`
-4. Category: **Integration**
-5. Search for **Meross**, install, then **restart Home Assistant**
+If it is not listed, add it as a custom repository first:
+
+1. In **Marketplace**, open the top-right menu **⋮ → Custom repositories**.
+2. Enter `https://github.com/Meross-Tech/meross_rpc` as the repository URL.
+3. Select **Integration** as the type/category, then click **Add**.
+4. Close the dialog, search for **Meross**, and open its details page.
+
+On the integration details page:
+
+1. Click **Download**, confirm the version, and finish the download.
+2. **Restart Home Assistant** when prompted.
+3. Go to **Settings → Devices & services → Add integration**, search for **Meross**, and follow the [configuration steps](#configuration) below.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Meross-Tech&repository=meross_rpc&category=integration)
 
