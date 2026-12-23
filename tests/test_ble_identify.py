@@ -386,6 +386,41 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(M.device.MerossBLEError):
                     await self.device.async_read_display_temperature_unit()
 
+    async def test_display_parameter_query_reads_private_function_zero(self) -> None:
+        client = self.mock_gatt(
+            {b"\x02\x00\x01\xf6": ((0, b"\xf6\x00\x02\x00\x02"),)}
+        )
+        self.assertEqual(
+            await self.device.async_read_display_parameter(),
+            C.DisplayParameter.ABSOLUTE_HUMIDITY,
+        )
+        client.disconnect.assert_awaited_once()
+
+    async def test_display_parameter_write_and_read_back(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\xf6\x00\x02\x00\x04": ((0, b"\x03\x00\x02\x00\x00"),),
+                b"\x02\x00\x01\xf6": ((0, b"\xf6\x00\x02\x00\x04"),),
+            }
+        )
+        parameter = C.DisplayParameter.VPD
+        self.assertEqual(
+            await self.device.async_set_display_parameter(parameter), parameter
+        )
+        self.assertEqual(
+            [call.args[1][7:-4] for call in client.write_gatt_char.await_args_list],
+            [b"\xf6\x00\x02\x00\x04", b"\x02\x00\x01\xf6"],
+        )
+
+    async def test_display_parameter_query_rejects_unknown_value(self) -> None:
+        self.device._request_raw = AsyncMock(
+            return_value=P.build_meross_frame(
+                C.SUBDEV_MS120, 1, b"\xf6\x00\x02\x00\x05"
+            )
+        )
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_read_display_parameter()
+
 
 class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -447,6 +482,43 @@ class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(M.HAError):
             await self.select.async_select_option("fahrenheit")
         self.assertIsNone(self.select._attr_current_option)
+
+
+class DisplayParameterSelectTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_display_parameter=AsyncMock(),
+            async_set_display_parameter=AsyncMock(),
+        )
+        self.coordinator = SimpleNamespace(
+            base_unique_id="aabbccddeeff", device=self.device
+        )
+        self.select = M.select.MerossDisplayParameterSelect(self.coordinator)
+        self.select.async_write_ha_state = Mock()
+
+    async def test_initial_state_comes_from_device(self) -> None:
+        self.device.async_read_display_parameter.return_value = (
+            C.DisplayParameter.DEW_POINT
+        )
+        await self.select.async_update()
+        self.assertEqual(self.select._attr_current_option, "dew_point")
+
+    async def test_select_updates_after_confirmation(self) -> None:
+        self.device.async_set_display_parameter.return_value = C.DisplayParameter.VPD
+        await self.select.async_select_option("vpd")
+        self.device.async_set_display_parameter.assert_awaited_once_with(
+            C.DisplayParameter.VPD
+        )
+        self.assertEqual(self.select._attr_current_option, "vpd")
+
+    async def test_mismatch_reports_failure(self) -> None:
+        self.device.async_set_display_parameter.return_value = (
+            C.DisplayParameter.TEMPERATURE
+        )
+        with self.assertRaises(M.HAError) as caught:
+            await self.select.async_select_option("vpd")
+        self.assertEqual(caught.exception.translation_key, "display_parameter_failed")
+        self.assertEqual(self.select._attr_current_option, "temperature")
 
 
 if __name__ == "__main__":

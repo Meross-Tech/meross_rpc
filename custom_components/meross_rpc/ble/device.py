@@ -37,8 +37,10 @@ from .const import (
     TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
+    TAG_PRIVATE_SETTINGS,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
+    DisplayParameter,
     DisplayTemperatureUnit,
     MerossModel,
     ms700_logical_button,
@@ -47,6 +49,8 @@ from .parser import MerossAdvertisement
 from .protocol import (
     HistorySample,
     MerossFrameBuffer,
+    build_display_parameter_query,
+    build_display_parameter_write,
     build_display_temperature_unit_query,
     build_display_temperature_unit_write,
     build_heartbeat_frame,
@@ -58,6 +62,7 @@ from .protocol import (
     iter_tlvs,
     parse_ack_code,
     parse_ack_success,
+    parse_display_parameter,
     parse_display_temperature_unit,
     parse_history_count,
     parse_history_samples,
@@ -762,6 +767,41 @@ class MerossBLEDevice:
             "%s: Display temperature unit confirmed: %s", self.address, unit.name
         )
         return unit
+
+    async def async_read_display_parameter(self) -> DisplayParameter:
+        """Read the measurement shown on the MS120 device screen."""
+        await self._async_wait_for_connect_window(reason="Read display parameter")
+        query = build_display_parameter_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(query, response_tag=TAG_PRIVATE_SETTINGS)
+        return self._decode_display_parameter(raw)
+
+    async def async_set_display_parameter(
+        self, parameter: DisplayParameter
+    ) -> DisplayParameter:
+        """Set the screen display parameter and read the actual setting back."""
+        await self._async_wait_for_connect_window(reason="Set display parameter")
+        frame = build_display_parameter_write(
+            self.subdev_type, self._next_msg_id(), parameter
+        )
+        query = build_display_parameter_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            frame, response_tag=TAG_PRIVATE_SETTINGS, readback_frame=query
+        )
+        return self._decode_display_parameter(raw)
+
+    def _decode_display_parameter(self, raw: bytes) -> DisplayParameter:
+        """Require a valid private setting response."""
+        ack = parse_ack_code(raw)
+        parameter = parse_display_parameter(raw)
+        if ack not in (None, ACK_SUCCESS) or parameter is None:
+            raise MerossBLEError(
+                f"Display parameter was not confirmed (ACK={ack}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        _LOGGER.debug(
+            "%s: Display parameter confirmed: %s", self.address, parameter.name
+        )
+        return parameter
 
     async def fetch_temperature_history(
         self, start_idx: int = 0

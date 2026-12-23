@@ -17,11 +17,13 @@ from .const import (
     TAG_HISTORY_DELETE,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
+    TAG_PRIVATE_SETTINGS,
     TAG_QUERY,
     TAG_SPECIAL,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
     TRIGGER_SRC_HA_BLE,
+    DisplayParameter,
     DisplayTemperatureUnit,
 )
 
@@ -95,6 +97,24 @@ def build_display_temperature_unit_write(
     )
 
 
+def build_display_parameter_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the measurement shown on the MS120 device screen."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_PRIVATE_SETTINGS]))
+    )
+
+
+def build_display_parameter_write(
+    subdev_type: int, msg_id: int, parameter: DisplayParameter
+) -> bytes:
+    """Set the MS120 screen display parameter (private function 0)."""
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(TAG_PRIVATE_SETTINGS, bytes([0x00, parameter])),
+    )
+
+
 def build_history_count_frame(
     subdev_type: int, tag: int, msg_id: int = 1
 ) -> bytes:
@@ -163,6 +183,21 @@ def parse_display_temperature_unit(payload: bytes) -> DisplayTemperatureUnit | N
             and value[0] in DisplayTemperatureUnit
         ):
             return DisplayTemperatureUnit(value[0])
+    return None
+
+
+def parse_display_parameter(payload: bytes) -> DisplayParameter | None:
+    """Decode the MS120 screen display parameter (private function 0)."""
+    for tag, value in iter_tlvs(payload):
+        if tag != TAG_PRIVATE_SETTINGS or len(value) < 2:
+            continue
+        for offset in range(0, len(value) - 1, 2):
+            if value[offset] != 0x00:
+                continue
+            try:
+                return DisplayParameter(value[offset + 1])
+            except ValueError:
+                continue
     return None
 
 

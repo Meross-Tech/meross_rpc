@@ -209,6 +209,15 @@
       }
     },
     "select": {
+      "display_parameter": {
+        "name": "Screen display parameter",
+        "state": {
+          "temperature": "Temperature",
+          "absolute_humidity": "Absolute humidity",
+          "dew_point": "Dew point",
+          "vpd": "VPD"
+        }
+      },
       "display_temperature_unit": {
         "name": "Temperature unit (device screen)",
         "state": {
@@ -219,6 +228,9 @@
     }
   },
   "exceptions": {
+    "display_parameter_failed": {
+      "message": "Could not confirm the device screen display parameter. Wake the device with its physical button and try again."
+    },
     "display_temperature_unit_failed": {
       "message": "Could not confirm the device screen temperature unit. Wake the device with its physical button and try again."
     },

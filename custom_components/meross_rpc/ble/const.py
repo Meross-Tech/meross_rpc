@@ -82,6 +82,7 @@ TAG_TEMP_HISTORY_DATA = 0x47
 TAG_HUMI_HISTORY_COUNT = 0x48
 TAG_HUMI_HISTORY_DATA = 0x49
 TAG_DISPLAY_TEMPERATURE_UNIT = 0x60
+TAG_PRIVATE_SETTINGS = 0xF6
 SPECIAL_IDENTIFY = 0x05
 SPECIAL_HEARTBEAT = 0x06
 ACK_SUCCESS = 0x00
@@ -102,6 +103,15 @@ class DisplayTemperatureUnit(IntEnum):
 
     CELSIUS = 0
     FAHRENHEIT = 1
+
+
+class DisplayParameter(IntEnum):
+    """Measurement shown on the MS120 device screen."""
+
+    TEMPERATURE = 1
+    ABSOLUTE_HUMIDITY = 2
+    DEW_POINT = 3
+    VPD = 4
 
 
 class MerossModel(StrEnum):
