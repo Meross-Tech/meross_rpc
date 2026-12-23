@@ -1,4 +1,4 @@
-"""Identify协议与实体回归测试；HA/蓝牙接口用替身，无需真实硬件。
+"""BLE协议与实体回归测试；HA/蓝牙接口用替身，无需真实硬件。
 
 运行：python -m unittest discover -s tests -v
 替身仅隔离框架依赖；协议、设备方法、按钮及旧实体清理均执行项目实际代码。
@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-from pathlib import Path
 import sys
-from types import ModuleType, SimpleNamespace
 import unittest
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "meross_rpc"
@@ -40,7 +41,13 @@ def load_modules():
     package.__path__ = [str(ROOT)]
     ble = module(PREFIX + ".ble")
     ble.__path__ = [str(ROOT / "ble")]
-    platform = SimpleNamespace(BUTTON="button", SENSOR="sensor", BINARY_SENSOR="binary_sensor", EVENT="event")
+    platform = SimpleNamespace(
+        BUTTON="button",
+        SENSOR="sensor",
+        BINARY_SENSOR="binary_sensor",
+        EVENT="event",
+        SELECT="select",
+    )
     bluetooth = module("homeassistant.components.bluetooth", async_last_service_info=Mock(return_value=None))
     components = module("homeassistant.components", bluetooth=bluetooth)
     registry = module("homeassistant.helpers.entity_registry", async_get=Mock())
@@ -50,6 +57,10 @@ def load_modules():
         "homeassistant.components": components,
         "homeassistant.components.bluetooth": bluetooth,
         "homeassistant.components.button": module("homeassistant.components.button", ButtonEntity=type("Button", (), {}), ButtonDeviceClass=SimpleNamespace(IDENTIFY="identify")),
+        "homeassistant.components.select": module(
+            "homeassistant.components.select",
+            SelectEntity=type("Select", (), {"_attr_current_option": None}),
+        ),
         "homeassistant.const": module("homeassistant.const", CONF_ADDRESS="address", EntityCategory=SimpleNamespace(CONFIG="config"), Platform=platform),
         "homeassistant.core": module("homeassistant.core", HomeAssistant=object),
         "homeassistant.config_entries": module("homeassistant.config_entries", ConfigEntry=object),
@@ -70,12 +81,23 @@ def load_modules():
         protocol = importlib.import_module(PREFIX + ".ble.protocol")
         device = importlib.import_module(PREFIX + ".ble.device")
         button = importlib.import_module(PREFIX + ".ble.button")
+        select = importlib.import_module(PREFIX + ".select")
         # 使用同级包名加载实际启动文件，其相对导入仍指向ble目录。
         spec = importlib.util.spec_from_file_location(PREFIX + ".ble.lifecycle", ROOT / "ble" / "__init__.py")
         lifecycle = importlib.util.module_from_spec(spec)
         lifecycle.__package__ = PREFIX + ".ble"
         spec.loader.exec_module(lifecycle)
-    return SimpleNamespace(const=const, protocol=protocol, device=device, button=button, lifecycle=lifecycle, registry=registry, bluetooth=bluetooth, HAError=HAError)
+    return SimpleNamespace(
+        const=const,
+        protocol=protocol,
+        device=device,
+        button=button,
+        select=select,
+        lifecycle=lifecycle,
+        registry=registry,
+        bluetooth=bluetooth,
+        HAError=HAError,
+    )
 
 
 M = load_modules()
@@ -249,6 +271,182 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("aabbccddeeff-vibration", looked_up)
                 self.assertEqual(registry.async_remove.call_count, 2)
                 self.assertIn("button", M.lifecycle.PLATFORMS_BY_MODEL[model])
+
+
+class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = M.device.MerossBLEDevice(
+            SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
+            C.MerossModel.MS120,
+            retry_count=1,
+        )
+
+    def mock_gatt(
+        self, responses: dict[bytes, tuple[tuple[int, bytes], ...]]
+    ) -> SimpleNamespace:
+        notify = Mock()
+
+        async def subscribe(
+            _client: SimpleNamespace, callback: Callable[[int, bytearray], None]
+        ) -> None:
+            notify.side_effect = callback
+
+        async def write(_char: str, frame: bytes, *, response: bool) -> None:
+            for msg_offset, tlvs in responses[frame[7:-4]]:
+                reply = P.build_meross_frame(
+                    C.SUBDEV_MS120, frame[6] + msg_offset, tlvs
+                )
+                notify(0, bytearray(reply))
+
+        client = SimpleNamespace(
+            write_gatt_char=AsyncMock(side_effect=write),
+            stop_notify=AsyncMock(),
+            disconnect=AsyncMock(),
+        )
+        self.device._async_start_notify = AsyncMock(side_effect=subscribe)
+        self.device._async_establish_connection = AsyncMock(return_value=client)
+        return client
+
+    async def test_query_waits_for_matching_unit_report(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\x02\x00\x01\x60": (
+                    (0, b"\x03\x00\x01\x00"),
+                    (1, b"\x60\x00\x01\x01"),
+                    (0, b"\x60\x00\x01\x00"),
+                )
+            }
+        )
+        self.assertEqual(
+            await self.device.async_read_display_temperature_unit(),
+            C.DisplayTemperatureUnit.CELSIUS,
+        )
+        client.disconnect.assert_awaited_once()
+
+    async def test_write_and_read_back_on_same_connection(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\x60\x00\x01\x01": ((0, b"\x03\x00\x02\x00\x00"),),
+                b"\x02\x00\x01\x60": ((0, b"\x60\x00\x01\x01"),),
+            }
+        )
+        unit = C.DisplayTemperatureUnit.FAHRENHEIT
+        self.assertEqual(
+            await self.device.async_set_display_temperature_unit(unit), unit
+        )
+        self.assertEqual(
+            [call.args[1][7:-4] for call in client.write_gatt_char.await_args_list],
+            [b"\x60\x00\x01\x01", b"\x02\x00\x01\x60"],
+        )
+        self.device._async_establish_connection.assert_awaited_once()
+        client.disconnect.assert_awaited_once()
+
+    async def test_write_rejection_skips_query(self) -> None:
+        client = self.mock_gatt({b"\x60\x00\x01\x00": ((0, b"\x03\x00\x01\x01"),)})
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_set_display_temperature_unit(
+                C.DisplayTemperatureUnit.CELSIUS
+            )
+        client.write_gatt_char.assert_awaited_once()
+
+    async def test_write_without_ack_still_checks_reported_unit(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\x60\x00\x01\x01": (),
+                b"\x02\x00\x01\x60": ((0, b"\x60\x00\x01\x01"),),
+            }
+        )
+        unit = C.DisplayTemperatureUnit.FAHRENHEIT
+        with patch.object(M.device, "GATT_OPTIONAL_ACK_TIMEOUT", 0):
+            reported = await self.device.async_set_display_temperature_unit(unit)
+        self.assertEqual(reported, unit)
+        self.assertEqual(client.write_gatt_char.await_count, 2)
+        self.device._async_establish_connection.assert_awaited_once()
+
+    async def test_write_without_ack_or_valid_report_is_unconfirmed(self) -> None:
+        self.mock_gatt(
+            {
+                b"\x60\x00\x01\x01": (),
+                b"\x02\x00\x01\x60": ((0, b"\x60\x00\x01\xff"),),
+            }
+        )
+        with (
+            patch.object(M.device, "GATT_OPTIONAL_ACK_TIMEOUT", 0),
+            self.assertRaises(M.device.MerossBLEError),
+        ):
+            await self.device.async_set_display_temperature_unit(
+                C.DisplayTemperatureUnit.FAHRENHEIT
+            )
+
+    async def test_query_rejects_missing_or_invalid_unit(self) -> None:
+        for tlvs in (b"", b"\x60\x00\x01\x02", b"\x60\x00\x02\x00\x01"):
+            with self.subTest(tlvs=tlvs):
+                reply = P.build_meross_frame(C.SUBDEV_MS120, 1, tlvs) if tlvs else b""
+                self.device._request_raw = AsyncMock(return_value=reply)
+                with self.assertRaises(M.device.MerossBLEError):
+                    await self.device.async_read_display_temperature_unit()
+
+
+class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_display_temperature_unit=AsyncMock(),
+            async_set_display_temperature_unit=AsyncMock(),
+        )
+        self.coordinator = SimpleNamespace(
+            base_unique_id="aabbccddeeff", device=self.device
+        )
+        self.select = M.select.MerossDisplayTemperatureUnitSelect(self.coordinator)
+        self.select.async_write_ha_state = Mock()
+
+    def test_select_platform_is_ms120_only(self) -> None:
+        self.assertEqual(
+            {
+                model
+                for model, platforms in M.lifecycle.PLATFORMS_BY_MODEL.items()
+                if "select" in platforms
+            },
+            {C.MerossModel.MS120},
+        )
+
+    async def test_initial_state_comes_from_device(self) -> None:
+        self.assertIsNone(self.select._attr_current_option)
+        self.device.async_read_display_temperature_unit.return_value = (
+            C.DisplayTemperatureUnit.FAHRENHEIT
+        )
+        await self.select.async_update()
+        self.assertEqual(self.select._attr_current_option, "fahrenheit")
+
+    async def test_select_updates_after_confirmation(self) -> None:
+        self.device.async_set_display_temperature_unit.return_value = (
+            C.DisplayTemperatureUnit.FAHRENHEIT
+        )
+        await self.select.async_select_option("fahrenheit")
+        self.device.async_set_display_temperature_unit.assert_awaited_once_with(
+            C.DisplayTemperatureUnit.FAHRENHEIT
+        )
+        self.assertEqual(self.select._attr_current_option, "fahrenheit")
+        self.select.async_write_ha_state.assert_called_once()
+
+    async def test_mismatch_keeps_reported_value_and_reports_failure(self) -> None:
+        self.device.async_set_display_temperature_unit.return_value = (
+            C.DisplayTemperatureUnit.CELSIUS
+        )
+        with self.assertRaises(M.HAError) as caught:
+            await self.select.async_select_option("fahrenheit")
+        self.assertEqual(
+            caught.exception.translation_key, "display_temperature_unit_failed"
+        )
+        self.assertEqual(self.select._attr_current_option, "celsius")
+
+    async def test_unconfirmed_write_clears_state(self) -> None:
+        self.select._attr_current_option = "celsius"
+        self.device.async_set_display_temperature_unit.side_effect = (
+            M.device.MerossBLEError("no response")
+        )
+        with self.assertRaises(M.HAError):
+            await self.select.async_select_option("fahrenheit")
+        self.assertIsNone(self.select._attr_current_option)
 
 
 if __name__ == "__main__":

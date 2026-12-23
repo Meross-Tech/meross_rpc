@@ -19,11 +19,13 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    ACK_SUCCESS,
     DEFAULT_RETRY_COUNT,
     GATT_ADV_WAIT_TIMEOUT,
     GATT_FRESH_ADV_SECONDS,
     GATT_INPROGRESS_COOLDOWN,
     GATT_NOTIFY_TIMEOUT,
+    GATT_OPTIONAL_ACK_TIMEOUT,
     GATT_POST_CONNECT_SETTLE,
     GATT_REDISCOVER_SETTLE,
     HISTORY_PAGE_SIZE,
@@ -31,10 +33,13 @@ from .const import (
     MEROSS_CHAR_WRITE,
     MEROSS_GATT_SERVICE,
     MODEL_TO_SUBDEV,
+    TAG_ACK,
+    TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
+    DisplayTemperatureUnit,
     MerossModel,
     ms700_logical_button,
 )
@@ -42,6 +47,8 @@ from .parser import MerossAdvertisement
 from .protocol import (
     HistorySample,
     MerossFrameBuffer,
+    build_display_temperature_unit_query,
+    build_display_temperature_unit_write,
     build_heartbeat_frame,
     build_humi_history_count_frame,
     build_humi_history_data_frame,
@@ -51,6 +58,7 @@ from .protocol import (
     iter_tlvs,
     parse_ack_code,
     parse_ack_success,
+    parse_display_temperature_unit,
     parse_history_count,
     parse_history_samples,
     response_matches,
@@ -714,6 +722,47 @@ class MerossBLEDevice:
         )
         return ok
 
+    async def async_read_display_temperature_unit(self) -> DisplayTemperatureUnit:
+        """Read the temperature unit shown on the device screen."""
+        await self._async_wait_for_connect_window(
+            reason="Read display temperature unit"
+        )
+        query = build_display_temperature_unit_query(
+            self.subdev_type, self._next_msg_id()
+        )
+        raw = await self._request_raw(query, response_tag=TAG_DISPLAY_TEMPERATURE_UNIT)
+        return self._decode_display_temperature_unit(raw)
+
+    async def async_set_display_temperature_unit(
+        self, unit: DisplayTemperatureUnit
+    ) -> DisplayTemperatureUnit:
+        """Set the screen unit and read the actual setting on the same connection."""
+        await self._async_wait_for_connect_window(reason="Set display temperature unit")
+        frame = build_display_temperature_unit_write(
+            self.subdev_type, self._next_msg_id(), unit
+        )
+        query = build_display_temperature_unit_query(
+            self.subdev_type, self._next_msg_id()
+        )
+        raw = await self._request_raw(
+            frame, response_tag=TAG_DISPLAY_TEMPERATURE_UNIT, readback_frame=query
+        )
+        return self._decode_display_temperature_unit(raw)
+
+    def _decode_display_temperature_unit(self, raw: bytes) -> DisplayTemperatureUnit:
+        """Require a valid reported unit, even if the device acknowledged the request."""
+        ack = parse_ack_code(raw)
+        unit = parse_display_temperature_unit(raw)
+        if ack not in (None, ACK_SUCCESS) or unit is None:
+            raise MerossBLEError(
+                f"Display temperature unit was not confirmed (ACK={ack}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        _LOGGER.debug(
+            "%s: Display temperature unit confirmed: %s", self.address, unit.name
+        )
+        return unit
+
     async def fetch_temperature_history(
         self, start_idx: int = 0
     ) -> list[HistorySample]:
@@ -920,7 +969,13 @@ class MerossBLEDevice:
                 await client.stop_notify(MEROSS_CHAR_NOTIFY)
             await client.disconnect()
 
-    async def _request_raw(self, frame: bytes) -> bytes:
+    async def _request_raw(
+        self,
+        frame: bytes,
+        *,
+        response_tag: int = TAG_ACK,
+        readback_frame: bytes | None = None,
+    ) -> bytes:
         self._bluez_remove_done = False
         last_error: Exception | None = None
         for attempt in range(1, self.retry_count + 1):
@@ -928,8 +983,14 @@ class MerossBLEDevice:
                 await self._async_prepare_gatt_attempt(attempt)
                 if self._gatt_lock is not None:
                     async with self._gatt_lock:
-                        return await self._execute_once(frame)
-                return await self._execute_once(frame)
+                        return await self._execute_once(
+                            frame,
+                            response_tag=response_tag,
+                            readback_frame=readback_frame,
+                        )
+                return await self._execute_once(
+                    frame, response_tag=response_tag, readback_frame=readback_frame
+                )
             except Exception as err:  # noqa: BLE001
                 last_error = err
                 log = _LOGGER.warning if attempt == self.retry_count else _LOGGER.debug
@@ -946,26 +1007,59 @@ class MerossBLEDevice:
             raise MerossBLEError(str(last_error)) from last_error
         return b""
 
-    async def _execute_once(self, frame: bytes) -> bytes:
+    async def _execute_once(
+        self,
+        frame: bytes,
+        *,
+        response_tag: int = TAG_ACK,
+        readback_frame: bytes | None = None,
+    ) -> bytes:
         client = await self._async_establish_connection()
         notify = asyncio.Event()
         payload_box: dict[str, bytes] = {}
         frames = MerossFrameBuffer()
+        expected_frame = frame
+        expected_tag = TAG_ACK if readback_frame is not None else response_tag
 
         def _on_notify(_handle: int, data: bytearray) -> None:
             for response in frames.feed(data):
-                if (
-                    not notify.is_set()
-                    and response_matches(response, frame[2], frame[6])
-                    and parse_ack_code(response) is not None
+                if notify.is_set() or not response_matches(
+                    response, expected_frame[2], expected_frame[6]
                 ):
+                    continue
+                ack = parse_ack_code(response)
+                if expected_tag == TAG_ACK:
+                    accepted = ack is not None
+                else:
+                    accepted = ack not in (None, ACK_SUCCESS) or any(
+                        tag == expected_tag for tag, _ in iter_tlvs(response)
+                    )
+                if accepted:
                     payload_box["data"] = response
                     notify.set()
 
         try:
             await self._async_start_notify(client, _on_notify)
+            if readback_frame is None:
+                return await self._exchange(client, notify, payload_box, lambda: frame)
+            raw = await self._exchange(
+                client,
+                notify,
+                payload_box,
+                lambda: frame,
+                timeout=GATT_OPTIONAL_ACK_TIMEOUT,
+            )
+            if raw and not parse_ack_success(raw):
+                return raw
+            if not raw:
+                _LOGGER.debug(
+                    "%s: No write ACK; querying the setting on the same connection",
+                    self.address,
+                )
+            expected_frame = readback_frame
+            expected_tag = response_tag
             return await self._exchange(
-                client, notify, payload_box, lambda: frame
+                client, notify, payload_box, lambda: expected_frame
             )
         finally:
             with contextlib.suppress(Exception):

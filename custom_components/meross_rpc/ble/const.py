@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from logging import Logger, getLogger
 
-from ..const import DOMAIN
+from ..const import DOMAIN as DOMAIN
 
 MANUFACTURER = "Meross"
 LOGGER: Logger = getLogger(__package__)
@@ -33,6 +33,7 @@ GATT_INPROGRESS_COOLDOWN = 2.0
 # BlueZ may update connection parameters right after connect; a short wait
 # was timing out before the firmware ACK arrived.
 GATT_NOTIFY_TIMEOUT = 10.0
+GATT_OPTIONAL_ACK_TIMEOUT = 2.0
 # After connect, wait before using the GATT table / start_notify.
 # BlueZ often updates connection parameters immediately; discovering or
 # subscribing during that retiming can yield an incomplete char list.
@@ -73,12 +74,14 @@ FRAME_TAIL = bytes([0xAA, 0x55])
 TRIGGER_SRC_HA_BLE = 0x13
 
 TAG_SPECIAL = 0x01
+TAG_QUERY = 0x02
 TAG_ACK = 0x03
 TAG_HISTORY_DELETE = 0x07
 TAG_TEMP_HISTORY_COUNT = 0x46
 TAG_TEMP_HISTORY_DATA = 0x47
 TAG_HUMI_HISTORY_COUNT = 0x48
 TAG_HUMI_HISTORY_DATA = 0x49
+TAG_DISPLAY_TEMPERATURE_UNIT = 0x60
 SPECIAL_IDENTIFY = 0x05
 SPECIAL_HEARTBEAT = 0x06
 ACK_SUCCESS = 0x00
@@ -92,6 +95,13 @@ CONF_TEMP_HISTORY_LAST_TS = "temp_history_last_ts"
 CONF_HUMI_HISTORY_LAST_TS = "humidity_history_last_ts"
 # Set after first successful Identify on add/bind (not resent on reload).
 CONF_BOUND_IDENTIFY_DONE = "bound_identify_done"
+
+
+class DisplayTemperatureUnit(IntEnum):
+    """Temperature unit shown on the device screen."""
+
+    CELSIUS = 0
+    FAHRENHEIT = 1
 
 
 class MerossModel(StrEnum):

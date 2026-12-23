@@ -207,9 +207,21 @@
       "identify": {
         "name": "Identify (press device button first)"
       }
+    },
+    "select": {
+      "display_temperature_unit": {
+        "name": "Temperature unit (device screen)",
+        "state": {
+          "celsius": "Celsius (°C)",
+          "fahrenheit": "Fahrenheit (°F)"
+        }
+      }
     }
   },
   "exceptions": {
+    "display_temperature_unit_failed": {
+      "message": "Could not confirm the device screen temperature unit. Wake the device with its physical button and try again."
+    },
     "identify_failed": {
       "message": "Could not confirm Identify. Press the device's physical button to wake it, then click Identify again. If it still fails, check the Bluetooth connection."
     }

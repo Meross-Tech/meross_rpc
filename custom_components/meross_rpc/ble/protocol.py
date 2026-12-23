@@ -13,13 +13,16 @@ from .const import (
     SPECIAL_HEARTBEAT,
     SPECIAL_IDENTIFY,
     TAG_ACK,
+    TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HISTORY_DELETE,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
+    TAG_QUERY,
     TAG_SPECIAL,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
     TRIGGER_SRC_HA_BLE,
+    DisplayTemperatureUnit,
 )
 
 
@@ -74,6 +77,22 @@ def build_heartbeat_frame(subdev_type: int, msg_id: int = 1) -> bytes:
     """HA -> device Heartbeat (TAG_SPECIAL, 0x06)."""
     tlv = build_tlv(TAG_SPECIAL, bytes([SPECIAL_HEARTBEAT]))
     return build_meross_frame(subdev_type, msg_id, tlv)
+
+
+def build_display_temperature_unit_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the device screen temperature unit."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_DISPLAY_TEMPERATURE_UNIT]))
+    )
+
+
+def build_display_temperature_unit_write(
+    subdev_type: int, msg_id: int, unit: DisplayTemperatureUnit
+) -> bytes:
+    """Set the device screen temperature unit."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_DISPLAY_TEMPERATURE_UNIT, bytes([unit]))
+    )
 
 
 def build_history_count_frame(
@@ -133,6 +152,18 @@ def parse_ack_code(payload: bytes) -> int | None:
 def parse_ack_success(payload: bytes) -> bool:
     """只有明确收到成功码才返回True；空响应、非法长度均不算成功。"""
     return parse_ack_code(payload) == ACK_SUCCESS
+
+
+def parse_display_temperature_unit(payload: bytes) -> DisplayTemperatureUnit | None:
+    """Decode a valid device screen temperature unit."""
+    for tag, value in iter_tlvs(payload):
+        if (
+            tag == TAG_DISPLAY_TEMPERATURE_UNIT
+            and len(value) == 1
+            and value[0] in DisplayTemperatureUnit
+        ):
+            return DisplayTemperatureUnit(value[0])
+    return None
 
 
 def response_matches(payload: bytes, subdev_type: int, msg_id: int) -> bool:
