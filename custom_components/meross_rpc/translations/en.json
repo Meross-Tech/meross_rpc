@@ -225,9 +225,20 @@
           "fahrenheit": "Fahrenheit (°F)"
         }
       }
+    },
+    "number": {
+      "temperature_calibration": {
+        "name": "Temperature calibration"
+      },
+      "humidity_calibration": {
+        "name": "Humidity calibration"
+      }
     }
   },
   "exceptions": {
+    "calibration_failed": {
+      "message": "Could not confirm the device calibration. Wake the device with its physical button and try again."
+    },
     "display_parameter_failed": {
       "message": "Could not confirm the device screen display parameter. Wake the device with its physical button and try again."
     },

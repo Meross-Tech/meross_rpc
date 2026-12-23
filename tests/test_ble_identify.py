@@ -47,6 +47,7 @@ def load_modules():
         BINARY_SENSOR="binary_sensor",
         EVENT="event",
         SELECT="select",
+        NUMBER="number",
     )
     bluetooth = module("homeassistant.components.bluetooth", async_last_service_info=Mock(return_value=None))
     components = module("homeassistant.components", bluetooth=bluetooth)
@@ -61,7 +62,19 @@ def load_modules():
             "homeassistant.components.select",
             SelectEntity=type("Select", (), {"_attr_current_option": None}),
         ),
-        "homeassistant.const": module("homeassistant.const", CONF_ADDRESS="address", EntityCategory=SimpleNamespace(CONFIG="config"), Platform=platform),
+        "homeassistant.components.number": module(
+            "homeassistant.components.number",
+            NumberEntity=type("Number", (), {}),
+            NumberMode=SimpleNamespace(BOX="box"),
+        ),
+        "homeassistant.const": module(
+            "homeassistant.const",
+            CONF_ADDRESS="address",
+            EntityCategory=SimpleNamespace(CONFIG="config"),
+            PERCENTAGE="%",
+            UnitOfTemperature=SimpleNamespace(CELSIUS="°C"),
+            Platform=platform,
+        ),
         "homeassistant.core": module("homeassistant.core", HomeAssistant=object),
         "homeassistant.config_entries": module("homeassistant.config_entries", ConfigEntry=object),
         "homeassistant.exceptions": module("homeassistant.exceptions", HomeAssistantError=HAError, ConfigEntryNotReady=HAError),
@@ -82,6 +95,7 @@ def load_modules():
         device = importlib.import_module(PREFIX + ".ble.device")
         button = importlib.import_module(PREFIX + ".ble.button")
         select = importlib.import_module(PREFIX + ".select")
+        number = importlib.import_module(PREFIX + ".number")
         # 使用同级包名加载实际启动文件，其相对导入仍指向ble目录。
         spec = importlib.util.spec_from_file_location(PREFIX + ".ble.lifecycle", ROOT / "ble" / "__init__.py")
         lifecycle = importlib.util.module_from_spec(spec)
@@ -93,6 +107,7 @@ def load_modules():
         device=device,
         button=button,
         select=select,
+        number=number,
         lifecycle=lifecycle,
         registry=registry,
         bluetooth=bluetooth,
@@ -216,6 +231,155 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._execute_once = AsyncMock(side_effect=OSError("adapter unavailable"))
         with self.assertRaisesRegex(M.device.MerossBLEError, "adapter unavailable"):
             await self.device.identify()
+
+
+class CalibrationProtocolTests(unittest.TestCase):
+    def test_calibration_wire_encoding_and_decoding(self) -> None:
+        temperature = P.build_calibration_write(
+            C.SUBDEV_MS120, 7, C.SUBTAG_TEMPERATURE_CALIBRATION, 1.23, 100.0
+        )
+        humidity = P.build_calibration_write(
+            C.SUBDEV_MS120, 8, C.SUBTAG_HUMIDITY_CALIBRATION, -1.2, 10.0
+        )
+        self.assertEqual(
+            temperature[7:-4], bytes.fromhex("f7 00 06 00 10 00 02 00 7b")
+        )
+        self.assertEqual(
+            humidity[7:-4], bytes.fromhex("f7 00 06 00 11 00 02 ff f4")
+        )
+        temp_report = P.build_meross_frame(
+            C.SUBDEV_MS120,
+            1,
+            P.build_tlv(C.TAG_SUB_PROTOCOL, bytes.fromhex("00 10 00 02 ff 85")),
+        )
+        self.assertEqual(
+            P.parse_calibration(temp_report, C.SUBTAG_TEMPERATURE_CALIBRATION, 100.0),
+            -1.23,
+        )
+
+    def test_calibration_parser_ignores_unknown_and_malformed_subtags(self) -> None:
+        payload = P.build_meross_frame(
+            C.SUBDEV_MS120,
+            1,
+            P.build_tlv(
+                C.TAG_SUB_PROTOCOL,
+                bytes.fromhex("00 12 00 02 00 01 00 10 00 03 00 01"),
+            ),
+        )
+        self.assertIsNone(
+            P.parse_calibration(payload, C.SUBTAG_TEMPERATURE_CALIBRATION, 100.0)
+        )
+
+
+class CalibrationDeviceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = M.device.MerossBLEDevice(
+            SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
+            C.MerossModel.MS120,
+            retry_count=1,
+        )
+
+    def mock_gatt(
+        self, responses: dict[bytes, tuple[tuple[int, bytes], ...]]
+    ) -> SimpleNamespace:
+        notify = Mock()
+
+        async def subscribe(
+            _client: SimpleNamespace, callback: Callable[[int, bytearray], None]
+        ) -> None:
+            notify.side_effect = callback
+
+        async def write(_char: str, frame: bytes, *, response: bool) -> None:
+            for msg_offset, tlvs in responses[frame[7:-4]]:
+                reply = P.build_meross_frame(
+                    C.SUBDEV_MS120, frame[6] + msg_offset, tlvs
+                )
+                notify(0, bytearray(reply))
+
+        client = SimpleNamespace(
+            write_gatt_char=AsyncMock(side_effect=write),
+            stop_notify=AsyncMock(),
+            disconnect=AsyncMock(),
+        )
+        self.device._async_start_notify = AsyncMock(side_effect=subscribe)
+        self.device._async_establish_connection = AsyncMock(return_value=client)
+        return client
+
+    async def test_read_temperature_calibration(self) -> None:
+        self.mock_gatt(
+            {
+                b"\x02\x00\x01\xf7": (
+                    (0, b"\xf7\x00\x06\x00\x10\x00\x02\xff\x85"),
+                )
+            }
+        )
+        self.assertEqual(await self.device.async_read_temperature_calibration(), -1.23)
+
+    async def test_write_humidity_calibration_reads_back_device_value(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\xf7\x00\x06\x00\x11\x00\x02\x00\x0c": (
+                    (0, b"\x03\x00\x02\x00\x00"),
+                ),
+                b"\x02\x00\x01\xf7": (
+                    (0, b"\xf7\x00\x06\x00\x11\x00\x02\x00\x0a"),
+                ),
+            }
+        )
+        self.assertEqual(
+            await self.device.async_set_humidity_calibration(1.2), 1.0
+        )
+        self.assertEqual(client.write_gatt_char.await_count, 2)
+
+    async def test_calibration_write_rejection_does_not_query(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\xf7\x00\x06\x00\x10\x00\x02\x00\x64": (
+                    (0, b"\x03\x00\x02\x00\x01"),
+                )
+            }
+        )
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_set_temperature_calibration(1.0)
+        client.write_gatt_char.assert_awaited_once()
+
+
+class CalibrationNumberTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_temperature_calibration=AsyncMock(return_value=-1.25),
+            async_set_temperature_calibration=AsyncMock(return_value=1.0),
+            async_read_humidity_calibration=AsyncMock(return_value=0.5),
+            async_set_humidity_calibration=AsyncMock(return_value=1.0),
+        )
+        self.coordinator = SimpleNamespace(
+            base_unique_id="aabbccddeeff", device=self.device
+        )
+        self.temperature = M.number.MerossTemperatureCalibrationNumber(self.coordinator)
+        self.humidity = M.number.MerossHumidityCalibrationNumber(self.coordinator)
+        self.temperature.async_write_ha_state = Mock()
+        self.humidity.async_write_ha_state = Mock()
+
+    async def test_numbers_read_and_write_report_device_values(self) -> None:
+        await self.temperature.async_update()
+        await self.humidity.async_update()
+        self.assertEqual(self.temperature._attr_native_value, -1.25)
+        self.assertEqual(self.humidity._attr_native_value, 0.5)
+        await self.temperature.async_set_native_value(1.0)
+        await self.humidity.async_set_native_value(1.0)
+        self.assertEqual(self.temperature._attr_native_value, 1.0)
+        self.assertEqual(self.humidity._attr_native_value, 1.0)
+        self.device.async_set_temperature_calibration.assert_awaited_once_with(1.0)
+        self.device.async_set_humidity_calibration.assert_awaited_once_with(1.0)
+
+    async def test_number_clears_state_when_write_is_not_confirmed(self) -> None:
+        self.device.async_set_temperature_calibration.side_effect = M.device.MerossBLEError(
+            "no response"
+        )
+        with self.assertRaises(M.HAError) as caught:
+            await self.temperature.async_set_native_value(1.0)
+        self.assertIsNone(self.temperature._attr_native_value)
+        self.assertEqual(caught.exception.translation_key, "calibration_failed")
 
 
 class ButtonTests(unittest.IsolatedAsyncioTestCase):

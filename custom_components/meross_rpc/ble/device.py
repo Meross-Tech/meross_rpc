@@ -33,11 +33,14 @@ from .const import (
     MEROSS_CHAR_WRITE,
     MEROSS_GATT_SERVICE,
     MODEL_TO_SUBDEV,
+    SUBTAG_HUMIDITY_CALIBRATION,
+    SUBTAG_TEMPERATURE_CALIBRATION,
     TAG_ACK,
     TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
     TAG_PRIVATE_SETTINGS,
+    TAG_SUB_PROTOCOL,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
     DisplayParameter,
@@ -49,6 +52,8 @@ from .parser import MerossAdvertisement
 from .protocol import (
     HistorySample,
     MerossFrameBuffer,
+    build_calibration_query,
+    build_calibration_write,
     build_display_parameter_query,
     build_display_parameter_write,
     build_display_temperature_unit_query,
@@ -62,6 +67,7 @@ from .protocol import (
     iter_tlvs,
     parse_ack_code,
     parse_ack_success,
+    parse_calibration,
     parse_display_parameter,
     parse_display_temperature_unit,
     parse_history_count,
@@ -802,6 +808,64 @@ class MerossBLEDevice:
             "%s: Display parameter confirmed: %s", self.address, parameter.name
         )
         return parameter
+
+    async def async_read_temperature_calibration(self) -> float:
+        """Read the temperature calibration offset in degrees Celsius."""
+        return await self._async_read_calibration(
+            SUBTAG_TEMPERATURE_CALIBRATION, 100.0, "temperature calibration"
+        )
+
+    async def async_set_temperature_calibration(self, value: float) -> float:
+        """Set and read back the temperature calibration offset."""
+        return await self._async_set_calibration(
+            SUBTAG_TEMPERATURE_CALIBRATION, value, 100.0, "temperature calibration"
+        )
+
+    async def async_read_humidity_calibration(self) -> float:
+        """Read the humidity calibration offset in percentage points."""
+        return await self._async_read_calibration(
+            SUBTAG_HUMIDITY_CALIBRATION, 10.0, "humidity calibration"
+        )
+
+    async def async_set_humidity_calibration(self, value: float) -> float:
+        """Set and read back the humidity calibration offset."""
+        return await self._async_set_calibration(
+            SUBTAG_HUMIDITY_CALIBRATION, value, 10.0, "humidity calibration"
+        )
+
+    async def _async_read_calibration(
+        self, subtag: int, scale: float, label: str
+    ) -> float:
+        await self._async_wait_for_connect_window(reason=f"Read {label}")
+        query = build_calibration_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(query, response_tag=TAG_SUB_PROTOCOL)
+        return self._decode_calibration(raw, subtag, scale, label)
+
+    async def _async_set_calibration(
+        self, subtag: int, value: float, scale: float, label: str
+    ) -> float:
+        await self._async_wait_for_connect_window(reason=f"Set {label}")
+        frame = build_calibration_write(
+            self.subdev_type, self._next_msg_id(), subtag, value, scale
+        )
+        query = build_calibration_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            frame, response_tag=TAG_SUB_PROTOCOL, readback_frame=query
+        )
+        return self._decode_calibration(raw, subtag, scale, label)
+
+    def _decode_calibration(
+        self, raw: bytes, subtag: int, scale: float, label: str
+    ) -> float:
+        ack = parse_ack_code(raw)
+        value = parse_calibration(raw, subtag, scale)
+        if ack not in (None, ACK_SUCCESS) or value is None:
+            raise MerossBLEError(
+                f"{label.capitalize()} was not confirmed (ACK={ack}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        _LOGGER.debug("%s: %s confirmed: %s", self.address, label, value)
+        return value
 
     async def fetch_temperature_history(
         self, start_idx: int = 0

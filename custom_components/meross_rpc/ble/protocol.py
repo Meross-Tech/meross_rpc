@@ -20,6 +20,7 @@ from .const import (
     TAG_PRIVATE_SETTINGS,
     TAG_QUERY,
     TAG_SPECIAL,
+    TAG_SUB_PROTOCOL,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
     TRIGGER_SRC_HA_BLE,
@@ -198,6 +199,53 @@ def parse_display_parameter(payload: bytes) -> DisplayParameter | None:
                 return DisplayParameter(value[offset + 1])
             except ValueError:
                 continue
+    return None
+
+
+def build_subtag(subtag: int, value: bytes) -> bytes:
+    """Build one F7 subtag: [subtag:2][length:2][value]."""
+    return subtag.to_bytes(2, "big") + len(value).to_bytes(2, "big") + value
+
+
+def build_calibration_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the common calibration subprotocol."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_SUB_PROTOCOL]))
+    )
+
+
+def build_calibration_write(
+    subdev_type: int, msg_id: int, subtag: int, value: float, scale: float
+) -> bytes:
+    """Set a signed MS120 calibration offset."""
+    raw = round(value * scale)
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(
+            TAG_SUB_PROTOCOL,
+            build_subtag(subtag, raw.to_bytes(2, "big", signed=True)),
+        ),
+    )
+
+
+def parse_calibration(payload: bytes, expected_subtag: int, scale: float) -> float | None:
+    """Read one signed calibration value from an F7 response."""
+    for tag, value in iter_tlvs(payload):
+        if tag != TAG_SUB_PROTOCOL:
+            continue
+        offset = 0
+        while offset + 4 <= len(value):
+            subtag = int.from_bytes(value[offset : offset + 2], "big")
+            length = int.from_bytes(value[offset + 2 : offset + 4], "big")
+            offset += 4
+            if offset + length > len(value):
+                break
+            subvalue = value[offset : offset + length]
+            offset += length
+            if subtag == expected_subtag and len(subvalue) == 2:
+                raw = int.from_bytes(subvalue, "big", signed=True)
+                return round(raw / scale, 2 if scale == 100 else 1)
     return None
 
 
