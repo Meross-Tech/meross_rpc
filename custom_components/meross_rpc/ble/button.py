@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, MerossModel
 from .coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .device import MerossBLEError
 from .entity import MerossBLEEntity
@@ -22,7 +22,13 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """为BLE设备注册Identify按钮，不改变Wi-Fi按钮。"""
-    async_add_entities([MerossBLEIdentifyButton(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    entities: list[MerossBLEEntity] = [MerossBLEIdentifyButton(coordinator)]
+    if coordinator.model is MerossModel.MS120:
+        entities.extend(
+            [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
+        )
+    async_add_entities(entities)
 
 
 class MerossBLEIdentifyButton(MerossBLEEntity, ButtonEntity):
@@ -54,3 +60,57 @@ class MerossBLEIdentifyButton(MerossBLEEntity, ButtonEntity):
             ) from err
         finally:
             self.coordinator.async_update_listeners()
+
+
+class MerossBuzzerTestButton(MerossBLEEntity, ButtonEntity):
+    """Play the configured MS120 alarm sound once."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "test_buzzer"
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        """Bind the test action to a stable entity ID."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}-test-buzzer"
+
+    async def async_press(self) -> None:
+        """Ask the device to play its configured alarm sound once."""
+        try:
+            await self.coordinator.device.async_test_buzzer()
+        except (MerossBLEError, OSError, TimeoutError) as err:
+            LOGGER.warning(
+                "%s: Buzzer test failed: %s", self.coordinator.base_unique_id, err
+            )
+            raise HomeAssistantError(
+                "Could not test the device alarm sound. Wake the device with its "
+                "physical button and try again.",
+                translation_domain=DOMAIN,
+                translation_key="buzzer_test_failed",
+            ) from err
+
+
+class MerossBuzzerSaveButton(MerossBLEEntity, ButtonEntity):
+    """Save the selected MS120 alarm sound."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "save_buzzer"
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        """Bind the save action to a stable entity ID."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}-save-buzzer"
+
+    async def async_press(self) -> None:
+        """Save the sound selected in the configuration selector."""
+        try:
+            await self.coordinator.device.async_save_buzzer_settings()
+        except (MerossBLEError, OSError, TimeoutError) as err:
+            LOGGER.warning(
+                "%s: Buzzer save failed: %s", self.coordinator.base_unique_id, err
+            )
+            raise HomeAssistantError(
+                "Could not save the device alarm sound. Wake the device with its "
+                "physical button and try again.",
+                translation_domain=DOMAIN,
+                translation_key="buzzer_save_failed",
+            ) from err

@@ -206,6 +206,12 @@
     "button": {
       "identify": {
         "name": "Identify (press device button first)"
+      },
+      "test_buzzer": {
+        "name": "Sound setting - 2 - Test"
+      },
+      "save_buzzer": {
+        "name": "Sound setting - 3 - Save"
       }
     },
     "select": {
@@ -224,18 +230,39 @@
           "celsius": "Celsius (°C)",
           "fahrenheit": "Fahrenheit (°F)"
         }
+      },
+      "buzzer_sound": {
+        "name": "Sound setting - 1 - Select",
+        "state": {
+          "no_sound": "No sound",
+          "sound_1": "Sound 1",
+          "sound_2": "Sound 2",
+          "sound_3": "Sound 3",
+          "sound_4": "Sound 4",
+          "sound_5": "Sound 5",
+          "sound_6": "Sound 6"
+        }
       }
     },
     "number": {
       "temperature_calibration": {
-        "name": "Temperature calibration"
+        "name": "Calibration - Temperature"
       },
       "humidity_calibration": {
-        "name": "Humidity calibration"
+        "name": "Calibration - Humidity"
       }
     }
   },
   "exceptions": {
+    "buzzer_sound_failed": {
+      "message": "Could not confirm the device alarm sound. Wake the device with its physical button and try again."
+    },
+    "buzzer_test_failed": {
+      "message": "Could not test the device alarm sound. Wake the device with its physical button and try again."
+    },
+    "buzzer_save_failed": {
+      "message": "Could not save the device alarm sound. Wake the device with its physical button and try again."
+    },
     "calibration_failed": {
       "message": "Could not confirm the device calibration. Wake the device with its physical button and try again."
     },

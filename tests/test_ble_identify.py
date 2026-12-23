@@ -159,6 +159,17 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(buffer.feed(raw[1:8]), [])
         self.assertEqual(buffer.feed(raw[8:] + ack(msg_id=2)), [raw, ack(msg_id=2)])
 
+    def test_buzzer_wire_format_and_parser(self):
+        request = P.build_buzzer_write(C.SUBDEV_MS120, 7, 0x82)
+        self.assertEqual(request[7:-4], bytes.fromhex("61 00 01 82"))
+        query = P.build_buzzer_query(C.SUBDEV_MS120, 8)
+        self.assertEqual(query[7:-4], bytes.fromhex("02 00 01 61"))
+        report = P.build_meross_frame(
+            C.SUBDEV_MS120, 1, P.build_tlv(C.TAG_BUZZER, b"\x82")
+        )
+        self.assertEqual(P.parse_buzzer(report), 0x82)
+        self.assertIsNone(P.parse_buzzer(P.build_meross_frame(C.SUBDEV_MS120, 1, b"")))
+
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -395,6 +406,21 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
         await self.button.async_press()
         self.coordinator.device.identify.assert_awaited_once()
 
+    async def test_buzzer_test_button(self):
+        self.coordinator.device.async_test_buzzer = AsyncMock()
+        buzzer = M.button.MerossBuzzerTestButton(self.coordinator)
+        await buzzer.async_press()
+        self.coordinator.device.async_test_buzzer.assert_awaited_once()
+
+    async def test_buzzer_test_failure_reaches_ha(self):
+        self.coordinator.device.async_test_buzzer = AsyncMock(
+            side_effect=M.device.MerossBLEError("no connection")
+        )
+        buzzer = M.button.MerossBuzzerTestButton(self.coordinator)
+        with self.assertRaises(M.HAError) as caught:
+            await buzzer.async_press()
+        self.assertEqual(caught.exception.translation_key, "buzzer_test_failed")
+
     async def test_failure_reaches_ha(self):
         for failure in (False, M.device.MerossBLEError("no connection")):
             self.coordinator.device.identify = AsyncMock(
@@ -410,8 +436,18 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
         entities = []
         for _ in range(2):
             await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
-        self.assertEqual(len(entities), 2)
-        self.assertEqual([b._attr_unique_id for b in entities], ["aabbccddeeff-identify"] * 2)
+        self.assertEqual(len(entities), 6)
+        self.assertEqual(
+            [b._attr_unique_id for b in entities],
+            [
+                "aabbccddeeff-identify",
+                "aabbccddeeff-test-buzzer",
+                "aabbccddeeff-save-buzzer",
+                "aabbccddeeff-identify",
+                "aabbccddeeff-test-buzzer",
+                "aabbccddeeff-save-buzzer",
+            ],
+        )
 
     async def test_all_models_get_button(self):
         for model in C.MerossModel:
@@ -419,7 +455,8 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                 self.coordinator.model = model
                 entities = []
                 await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
-                self.assertEqual(len(entities), 1)
+                expected_count = 3 if model is C.MerossModel.MS120 else 1
+                self.assertEqual(len(entities), expected_count)
                 self.assertEqual(entities[0]._attr_unique_id, "aabbccddeeff-identify")
 
     def test_legacy_cleanup_preserves_all_models_identify(self):
@@ -586,6 +623,58 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
             await self.device.async_read_display_parameter()
 
 
+class BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = M.device.MerossBLEDevice(
+            SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
+            C.MerossModel.MS120,
+            retry_count=1,
+        )
+
+    def mock_gatt(
+        self, responses: dict[bytes, tuple[tuple[int, bytes], ...]]
+    ) -> SimpleNamespace:
+        notify = Mock()
+
+        async def subscribe(
+            _client: SimpleNamespace, callback: Callable[[int, bytearray], None]
+        ) -> None:
+            notify.side_effect = callback
+
+        async def write(_char: str, frame: bytes, *, response: bool) -> None:
+            for msg_offset, tlvs in responses[frame[7:-4]]:
+                reply = P.build_meross_frame(
+                    C.SUBDEV_MS120, frame[6] + msg_offset, tlvs
+                )
+                notify(0, bytearray(reply))
+
+        client = SimpleNamespace(
+            write_gatt_char=AsyncMock(side_effect=write),
+            stop_notify=AsyncMock(),
+            disconnect=AsyncMock(),
+        )
+        self.device._async_start_notify = AsyncMock(side_effect=subscribe)
+        self.device._async_establish_connection = AsyncMock(return_value=client)
+        return client
+
+    async def test_read_and_write_buzzer_settings(self) -> None:
+        client = self.mock_gatt(
+            {
+                b"\x02\x00\x01\x61": ((0, b"\x61\x00\x01\x82"),),
+                b"\x61\x00\x01\x83": ((0, b"\x03\x00\x02\x00\x00"),),
+            }
+        )
+        self.assertEqual(await self.device.async_read_buzzer_settings(), 0x82)
+        self.assertEqual(await self.device.async_set_buzzer_settings(0x83), 0x82)
+        self.assertEqual(client.write_gatt_char.await_count, 3)
+
+    async def test_buzzer_test_sets_test_bit_and_keeps_setting(self) -> None:
+        self.device.async_read_buzzer_settings = AsyncMock(return_value=0x82)
+        self.device.async_set_buzzer_settings = AsyncMock(return_value=0x82)
+        await self.device.async_test_buzzer()
+        self.device.async_set_buzzer_settings.assert_awaited_once_with(0xC2)
+
+
 class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.device = SimpleNamespace(
@@ -683,6 +772,52 @@ class DisplayParameterSelectTests(unittest.IsolatedAsyncioTestCase):
             await self.select.async_select_option("vpd")
         self.assertEqual(caught.exception.translation_key, "display_parameter_failed")
         self.assertEqual(self.select._attr_current_option, "temperature")
+
+
+class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_buzzer_settings=AsyncMock(),
+            async_set_buzzer_settings=AsyncMock(),
+            set_buzzer_pending_value=Mock(),
+        )
+        self.coordinator = SimpleNamespace(
+            base_unique_id="aabbccddeeff", device=self.device
+        )
+        self.select = M.select.MerossBuzzerSoundSelect(self.coordinator)
+        self.select.async_write_ha_state = Mock()
+
+    async def test_initial_state_uses_sound_bits(self) -> None:
+        self.device.async_read_buzzer_settings.return_value = 0x82
+        await self.select.async_update()
+        self.assertEqual(self.select._attr_current_option, "sound_2")
+
+    async def test_select_enables_requested_sound(self) -> None:
+        await self.select.async_select_option("sound_3")
+        self.device.set_buzzer_pending_value.assert_called_once_with(0x83)
+        self.device.async_set_buzzer_settings.assert_not_awaited()
+        self.assertEqual(self.select._attr_current_option, "sound_3")
+
+    async def test_select_can_disable_alarm_sound(self) -> None:
+        await self.select.async_select_option("no_sound")
+        self.device.set_buzzer_pending_value.assert_called_once_with(0x00)
+        self.device.async_set_buzzer_settings.assert_not_awaited()
+        self.assertEqual(self.select._attr_current_option, "no_sound")
+
+    async def test_save_button_writes_selected_sound(self) -> None:
+        self.device.async_save_buzzer_settings = AsyncMock()
+        button = M.button.MerossBuzzerSaveButton(self.coordinator)
+        await button.async_press()
+        self.device.async_save_buzzer_settings.assert_awaited_once()
+
+    async def test_save_button_failure_reaches_ha(self) -> None:
+        self.device.async_save_buzzer_settings = AsyncMock(
+            side_effect=M.device.MerossBLEError("no connection")
+        )
+        button = M.button.MerossBuzzerSaveButton(self.coordinator)
+        with self.assertRaises(M.HAError) as caught:
+            await button.async_press()
+        self.assertEqual(caught.exception.translation_key, "buzzer_save_failed")
 
 
 if __name__ == "__main__":

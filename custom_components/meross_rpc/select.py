@@ -11,8 +11,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .ble.const import (
+    BUZZER_ENABLE_MASK,
+    BUZZER_SOUND_MASK,
     DOMAIN,
     LOGGER,
+    BuzzerSound,
     DisplayParameter,
     DisplayTemperatureUnit,
 )
@@ -34,6 +37,7 @@ async def async_setup_entry(
         [
             MerossDisplayTemperatureUnitSelect(coordinator),
             MerossDisplayParameterSelect(coordinator),
+            MerossBuzzerSoundSelect(coordinator),
         ]
     )
 
@@ -146,6 +150,60 @@ class MerossDisplayParameterSelect(MerossBLEEntity, SelectEntity):
                 raise _parameter_write_error()
 
 
+class MerossBuzzerSoundSelect(MerossBLEEntity, SelectEntity):
+    """Configure the MS120 alarm sound."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "buzzer_sound"
+    _attr_options = [sound.name.lower() for sound in BuzzerSound]
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        """Initialize the alarm sound selector."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}-buzzer_sound"
+        self._buzzer_lock = asyncio.Lock()
+
+    async def async_added_to_hass(self) -> None:
+        """Query the initial alarm sound without delaying other entities."""
+        await super().async_added_to_hass()
+        task = self.coordinator.config_entry.async_create_background_task(
+            self.hass, self._async_read_initial_sound(), "read_buzzer_sound"
+        )
+        self.async_on_remove(task.cancel)
+
+    async def _async_read_initial_sound(self) -> None:
+        await self.async_update()
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        """Read the current alarm sound."""
+        async with self._buzzer_lock:
+            try:
+                value = await self.coordinator.device.async_read_buzzer_settings()
+                self._attr_current_option = _buzzer_option(value)
+                self.coordinator.device.set_buzzer_pending_value(value & ~0x40)
+            except MerossBLEError as err:
+                LOGGER.debug("Could not read the buzzer setting: %s", err)
+
+    async def async_select_option(self, option: str) -> None:
+        """Select an alarm sound locally until the Save button is pressed."""
+        requested = BuzzerSound[option.upper()]
+        value = int(requested)
+        if requested is not BuzzerSound.NO_SOUND:
+            value |= BUZZER_ENABLE_MASK
+        async with self._buzzer_lock:
+            self.coordinator.device.set_buzzer_pending_value(value)
+            self._attr_current_option = option
+            self.async_write_ha_state()
+
+
+def _buzzer_option(value: int) -> str:
+    try:
+        return BuzzerSound(value & BUZZER_SOUND_MASK).name.lower()
+    except ValueError as err:
+        raise MerossBLEError(f"Unknown buzzer sound value: {value:#x}") from err
+
+
 def _write_error() -> HomeAssistantError:
     return HomeAssistantError(
         "Could not confirm the device screen temperature unit. Wake the device "
@@ -161,4 +219,13 @@ def _parameter_write_error() -> HomeAssistantError:
         "with its physical button and try again.",
         translation_domain=DOMAIN,
         translation_key="display_parameter_failed",
+    )
+
+
+def _buzzer_write_error() -> HomeAssistantError:
+    return HomeAssistantError(
+        "Could not confirm the device alarm sound. Wake the device with its physical "
+        "button and try again.",
+        translation_domain=DOMAIN,
+        translation_key="buzzer_sound_failed",
     )

@@ -13,6 +13,7 @@ from .const import (
     SPECIAL_HEARTBEAT,
     SPECIAL_IDENTIFY,
     TAG_ACK,
+    TAG_BUZZER,
     TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HISTORY_DELETE,
     TAG_HUMI_HISTORY_COUNT,
@@ -95,6 +96,20 @@ def build_display_temperature_unit_write(
     """Set the device screen temperature unit."""
     return build_meross_frame(
         subdev_type, msg_id, build_tlv(TAG_DISPLAY_TEMPERATURE_UNIT, bytes([unit]))
+    )
+
+
+def build_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the MS120 alarm sound setting."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_BUZZER]))
+    )
+
+
+def build_buzzer_write(subdev_type: int, msg_id: int, value: int) -> bytes:
+    """Set the MS120 alarm sound byte."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_BUZZER, bytes([value]))
     )
 
 
@@ -184,6 +199,14 @@ def parse_display_temperature_unit(payload: bytes) -> DisplayTemperatureUnit | N
             and value[0] in DisplayTemperatureUnit
         ):
             return DisplayTemperatureUnit(value[0])
+    return None
+
+
+def parse_buzzer(payload: bytes) -> int | None:
+    """Decode the one-byte MS120 alarm sound setting."""
+    for tag, value in iter_tlvs(payload):
+        if tag == TAG_BUZZER and len(value) == 1:
+            return value[0]
     return None
 
 
