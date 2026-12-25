@@ -1,7 +1,7 @@
 {
   "domain": "meross_rpc",
   "name": "Meross",
-  "after_dependencies": ["bluetooth", "recorder"],
+  "after_dependencies": ["bluetooth", "frontend", "recorder"],
   "bluetooth": [
     {
       "connectable": true,

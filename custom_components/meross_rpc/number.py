@@ -62,6 +62,9 @@ class MerossCalibrationNumber(MerossBLEEntity, NumberEntity):
         self.async_on_remove(task.cancel)
 
     async def _async_read_initial_value(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason=f"Read {self._kind} calibration"
+        )
         await self.async_update()
         self.async_write_ha_state()
 

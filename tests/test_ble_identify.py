@@ -185,16 +185,29 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
             self.device._request_raw = AsyncMock(return_value=raw)
             self.assertFalse(await self.device.identify())
 
-    async def test_wake_window_uses_cache_without_missing_method(self):
+    async def test_ms120_identify_does_not_wait_for_advertisement(self) -> None:
+        self.device._wait_advertisement = AsyncMock(return_value=True)
+        self.device._execute_once = AsyncMock(return_value=ack())
+        self.assertTrue(await self.device.identify())
+        self.device._wait_advertisement.assert_not_awaited()
+
+    async def test_other_models_keep_identify_wake_window(self) -> None:
+        self.device.model = C.MerossModel.MS220
+        self.device._wait_advertisement = AsyncMock(return_value=True)
+        self.device._execute_once = AsyncMock(return_value=ack(subdev=C.SUBDEV_MS220))
+        self.assertTrue(await self.device.identify())
+        self.device._wait_advertisement.assert_awaited_once_with(C.GATT_ADV_WAIT_TIMEOUT)
+
+    async def test_wake_window_uses_cache_without_missing_method(self) -> None:
         self.device._hass = object()
         self.device._wait_advertisement = AsyncMock(return_value=True)
         with patch.object(M.bluetooth, "async_last_service_info", return_value=SimpleNamespace(time=M.device.time.monotonic())):
-            await self.device._async_wait_for_connect_window(reason="Identify")
+            await self.device.async_wait_for_connect_window(reason="Initial read")
         self.device._wait_advertisement.assert_not_awaited()
 
-    async def test_stale_broadcast_waits_for_wakeup(self):
+    async def test_stale_broadcast_waits_for_wakeup(self) -> None:
         self.device._wait_advertisement = AsyncMock(return_value=True)
-        await self.device._async_wait_for_connect_window(reason="Identify")
+        await self.device.async_wait_for_connect_window(reason="Initial read")
         self.device._wait_advertisement.assert_awaited_once()
 
     async def test_request_filters_notifications_and_cleans_up(self):
@@ -327,6 +340,7 @@ class CalibrationDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.device.async_read_temperature_calibration(), -1.23)
 
     async def test_write_humidity_calibration_reads_back_device_value(self) -> None:
+        self.device._wait_advertisement = AsyncMock(return_value=True)
         client = self.mock_gatt(
             {
                 b"\xf7\x00\x06\x00\x11\x00\x02\x00\x0c": (
@@ -341,6 +355,7 @@ class CalibrationDeviceTests(unittest.IsolatedAsyncioTestCase):
             await self.device.async_set_humidity_calibration(1.2), 1.0
         )
         self.assertEqual(client.write_gatt_char.await_count, 2)
+        self.device._wait_advertisement.assert_not_awaited()
 
     async def test_calibration_write_rejection_does_not_query(self) -> None:
         client = self.mock_gatt(
@@ -525,6 +540,7 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
         client.disconnect.assert_awaited_once()
 
     async def test_write_and_read_back_on_same_connection(self) -> None:
+        self.device._wait_advertisement = AsyncMock(return_value=True)
         client = self.mock_gatt(
             {
                 b"\x60\x00\x01\x01": ((0, b"\x03\x00\x02\x00\x00"),),
@@ -540,6 +556,7 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
             [b"\x60\x00\x01\x01", b"\x02\x00\x01\x60"],
         )
         self.device._async_establish_connection.assert_awaited_once()
+        self.device._wait_advertisement.assert_not_awaited()
         client.disconnect.assert_awaited_once()
 
     async def test_write_rejection_skips_query(self) -> None:
@@ -674,6 +691,20 @@ class BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         await self.device.async_test_buzzer()
         self.device.async_set_buzzer_settings.assert_awaited_once_with(0xC2)
 
+    async def test_buzzer_test_and_save_connect_directly(self) -> None:
+        self.device._wait_advertisement = AsyncMock(return_value=True)
+        self.mock_gatt(
+            {
+                bytes.fromhex("02 0001 61"): ((0, bytes.fromhex("61 0001 82")),),
+                bytes.fromhex("61 0001 c2"): ((0, bytes.fromhex("03 0001 00")),),
+                bytes.fromhex("61 0001 82"): ((0, bytes.fromhex("03 0001 00")),),
+            }
+        )
+        self.device.set_buzzer_pending_value(0x82)
+        await self.device.async_test_buzzer()
+        self.assertEqual(await self.device.async_save_buzzer_settings(), 0x82)
+        self.device._wait_advertisement.assert_not_awaited()
+
 
 class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -788,9 +819,20 @@ class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
         self.select.async_write_ha_state = Mock()
 
     async def test_initial_state_uses_sound_bits(self) -> None:
+        self.device.async_wait_for_connect_window = AsyncMock()
         self.device.async_read_buzzer_settings.return_value = 0x82
-        await self.select.async_update()
+        await self.select._async_read_initial_sound()
+        self.device.async_wait_for_connect_window.assert_awaited_once()
         self.assertEqual(self.select._attr_current_option, "sound_2")
+
+    async def test_selection_during_startup_is_not_overwritten(self) -> None:
+        async def select_while_waiting(*, reason: str) -> None:
+            await self.select.async_select_option("sound_3")
+
+        self.device.async_wait_for_connect_window = select_while_waiting
+        await self.select._async_read_initial_sound()
+        self.device.async_read_buzzer_settings.assert_not_awaited()
+        self.assertEqual(self.select._attr_current_option, "sound_3")
 
     async def test_select_enables_requested_sound(self) -> None:
         await self.select.async_select_option("sound_3")

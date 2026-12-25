@@ -94,12 +94,97 @@
   "options": {
     "step": {
       "init": {
+        "title": "MS120 settings",
+        "description": "Press the physical button on the MS120 before opening Alarm conditions.",
+        "menu_options": {
+          "alarms": "Alarm conditions",
+          "connection": "Bluetooth connection"
+        }
+      },
+      "connection": {
         "title": "Meross Bluetooth options",
         "description": "Options for {model}",
         "data": {
           "retry_count": "Connection retry count"
         }
+      },
+      "alarms": {
+        "title": "Alarm conditions",
+        "description": "These settings apply to the MS120. A range alarm triggers when the reading stays inside the limits for the detection delay. The buzzer sounds only if a sound is enabled.\n\nPress the button on the MS120 before submitting to save all changes. Closing this form discards your edits.",
+        "sections": {
+          "temperature": {
+            "name": "Temperature",
+            "data": {
+              "enabled": "Enable alarm",
+              "delay": "Detection delay",
+              "lower": "Lower limit",
+              "upper": "Upper limit"
+            }
+          },
+          "humidity": {
+            "name": "Relative humidity",
+            "data": {
+              "enabled": "Enable alarm",
+              "delay": "Detection delay",
+              "lower": "Lower limit",
+              "upper": "Upper limit"
+            }
+          },
+          "absolute_humidity": {
+            "name": "Absolute humidity",
+            "data": {
+              "enabled": "Enable alarm",
+              "delay": "Detection delay",
+              "lower": "Lower limit",
+              "upper": "Upper limit"
+            }
+          },
+          "dew_point": {
+            "name": "Dew point temperature",
+            "data": {
+              "enabled": "Enable alarm",
+              "delay": "Detection delay",
+              "lower": "Lower limit",
+              "upper": "Upper limit"
+            }
+          },
+          "vpd": {
+            "name": "Vapor pressure deficit (VPD)",
+            "data": {
+              "enabled": "Enable alarm",
+              "delay": "Detection delay",
+              "lower": "Lower limit",
+              "upper": "Upper limit"
+            }
+          },
+          "change_rate": {
+            "name": "Change rate",
+            "data": {
+              "enabled": "Enable alarm",
+              "monitored_item": "Monitored item",
+              "window": "Time window",
+              "threshold_temperature": "Temperature change threshold",
+              "threshold_humidity": "Relative humidity change threshold",
+              "threshold_absolute_humidity": "Absolute humidity change threshold",
+              "threshold_dew_point": "Dew point change threshold",
+              "threshold_vpd": "VPD change threshold"
+            },
+            "data_description": {
+              "window": "Track the change in the selected measurement over 10 to 60 seconds."
+            }
+          }
+        }
       }
+    },
+    "error": {
+      "invalid_range": "The lower limit must not exceed the upper limit.",
+      "invalid_precision": "Use whole seconds, whole percentages for relative humidity and at most one decimal place for other measurements.",
+      "missing_limits": "Enter both limits for each enabled range and a threshold if change rate is enabled."
+    },
+    "abort": {
+      "alarm_unavailable": "The MS120 is unavailable. Check its Bluetooth connection and try again.",
+      "alarm_read_failed": "Could not read alarm conditions. Wake the MS120 and try again. No settings were written.",
+      "alarm_write_failed": "Could not confirm the changes. Wake the MS120 and reopen Alarm conditions to check which settings were saved."
     }
   },
   "device_automation": {

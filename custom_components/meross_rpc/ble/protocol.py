@@ -230,8 +230,8 @@ def build_subtag(subtag: int, value: bytes) -> bytes:
     return subtag.to_bytes(2, "big") + len(value).to_bytes(2, "big") + value
 
 
-def build_calibration_query(subdev_type: int, msg_id: int) -> bytes:
-    """Query the common calibration subprotocol."""
+def build_subprotocol_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the device's F7 settings, including calibration and alarms."""
     return build_meross_frame(
         subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_SUB_PROTOCOL]))
     )
@@ -252,23 +252,35 @@ def build_calibration_write(
     )
 
 
-def parse_calibration(payload: bytes, expected_subtag: int, scale: float) -> float | None:
-    """Read one signed calibration value from an F7 response."""
+def parse_subtags(payload: bytes) -> list[tuple[int, bytes]]:
+    """Decode complete F7 records, rejecting truncated settings."""
+    records = []
     for tag, value in iter_tlvs(payload):
         if tag != TAG_SUB_PROTOCOL:
             continue
         offset = 0
-        while offset + 4 <= len(value):
+        while offset < len(value):
+            if offset + 4 > len(value):
+                raise ValueError("Truncated F7 subtag header")
             subtag = int.from_bytes(value[offset : offset + 2], "big")
             length = int.from_bytes(value[offset + 2 : offset + 4], "big")
             offset += 4
             if offset + length > len(value):
-                break
-            subvalue = value[offset : offset + length]
+                raise ValueError("Truncated F7 subtag value")
+            records.append((subtag, value[offset : offset + length]))
             offset += length
-            if subtag == expected_subtag and len(subvalue) == 2:
-                raw = int.from_bytes(subvalue, "big", signed=True)
-                return round(raw / scale, 2 if scale == 100 else 1)
+    return records
+
+
+def parse_calibration(payload: bytes, expected_subtag: int, scale: float) -> float | None:
+    """Read one signed calibration value from an F7 response."""
+    try:
+        records = parse_subtags(payload)
+    except ValueError:
+        return None
+    for subtag, subvalue in records:
+        if subtag == expected_subtag and len(subvalue) == 2:
+            return int.from_bytes(subvalue, "big", signed=True) / scale
     return None
 
 

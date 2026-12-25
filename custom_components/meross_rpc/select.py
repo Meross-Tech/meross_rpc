@@ -64,6 +64,9 @@ class MerossDisplayTemperatureUnitSelect(MerossBLEEntity, SelectEntity):
         self.async_on_remove(task.cancel)
 
     async def _async_read_initial_unit(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read display temperature unit"
+        )
         await self.async_update()
         self.async_write_ha_state()
 
@@ -118,6 +121,9 @@ class MerossDisplayParameterSelect(MerossBLEEntity, SelectEntity):
         self.async_on_remove(task.cancel)
 
     async def _async_read_initial_parameter(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read display parameter"
+        )
         await self.async_update()
         self.async_write_ha_state()
 
@@ -172,6 +178,12 @@ class MerossBuzzerSoundSelect(MerossBLEEntity, SelectEntity):
         self.async_on_remove(task.cancel)
 
     async def _async_read_initial_sound(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read buzzer settings"
+        )
+        # A selection made while waiting must not be replaced by the startup read.
+        if self._attr_current_option is not None:
+            return
         await self.async_update()
         self.async_write_ha_state()
 

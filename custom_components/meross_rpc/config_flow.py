@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import time
 from typing import Any
 
+import voluptuous as vol
 from aiorefoss.common import (
     ConnectionOptions,
     fmt_macaddress,
@@ -19,8 +19,6 @@ from aiorefoss.exceptions import (
     MacAddressMismatchError,
 )
 from aiorefoss.rpc_device import RpcDevice
-import voluptuous as vol
-
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
     BluetoothScanningMode,
@@ -30,6 +28,7 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -45,6 +44,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
+from .ble.alarm_form import AlarmForm, InvalidRange
 from .ble.const import (
     CONF_BOUND_IDENTIFY_DONE,
     CONF_MODEL,
@@ -652,18 +652,32 @@ class RefossConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class MerossBluetoothOptionsFlow(OptionsFlow):
-    """Options: GATT connection retry count."""
+    """Bluetooth connection options and MS120 alarm conditions."""
+
+    _alarm_form: AlarmForm
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        if self.config_entry.data.get(CONF_MODEL) == MerossModel.MS120:
+            return self.async_show_menu(
+                step_id="init", menu_options=["alarms", "connection"]
+            )
+        return await self.async_step_connection(user_input)
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure GATT retries independently of device settings."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            return self.async_create_entry(
+                title="", data={**self.config_entry.options, **user_input}
+            )
 
         model = self.config_entry.data.get(CONF_MODEL, MerossModel.MS120)
         options = self.config_entry.options
         return self.async_show_form(
-            step_id="init",
+            step_id="connection",
             data_schema=vol.Schema(
                 {
                     vol.Optional(
@@ -675,4 +689,46 @@ class MerossBluetoothOptionsFlow(OptionsFlow):
             description_placeholders={
                 "model": MODEL_FRIENDLY_NAME.get(MerossModel(model), str(model)),
             },
+        )
+
+    async def async_step_alarms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit all MS120 alarms in one form without storing them in HA options."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="alarm_unavailable")
+        device = entry.runtime_data.device
+        errors = {}
+        if user_input is None:
+            try:
+                rules = await device.async_read_alarm_rules()
+            except MerossBLEError as err:
+                LOGGER.warning("Could not read MS120 alarm conditions: %s", err)
+                return self.async_abort(reason="alarm_read_failed")
+            self._alarm_form = AlarmForm(rules)
+        else:
+            try:
+                changes = self._alarm_form.changes(user_input)
+            except InvalidRange:
+                errors["base"] = "invalid_range"
+            except KeyError:
+                errors["base"] = "missing_limits"
+            except ValueError:
+                errors["base"] = "invalid_precision"
+            else:
+                try:
+                    await device.async_set_alarm_rules(changes)
+                except MerossBLEError as err:
+                    LOGGER.warning("Could not confirm MS120 alarm conditions: %s", err)
+                    return self.async_abort(reason="alarm_write_failed")
+                return self.async_create_entry(title="", data=entry.options)
+
+        return self.async_show_form(
+            step_id="alarms",
+            data_schema=self.add_suggested_values_to_schema(
+                self._alarm_form.schema, user_input
+            ),
+            errors=errors,
+            last_step=True,
         )

@@ -18,6 +18,7 @@ from bleak_retry_connector import (
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 
+from .alarms import AlarmRule, build_alarm_write, parse_alarm_rules
 from .const import (
     ACK_SUCCESS,
     BUZZER_TEST_MASK,
@@ -56,7 +57,6 @@ from .protocol import (
     MerossFrameBuffer,
     build_buzzer_query,
     build_buzzer_write,
-    build_calibration_query,
     build_calibration_write,
     build_display_parameter_query,
     build_display_parameter_write,
@@ -66,6 +66,7 @@ from .protocol import (
     build_humi_history_count_frame,
     build_humi_history_data_frame,
     build_identify_frame,
+    build_subprotocol_query,
     build_temp_history_count_frame,
     build_temp_history_data_frame,
     iter_tlvs,
@@ -424,7 +425,7 @@ class MerossBLEDevice:
             cleared,
         )
         await asyncio.sleep(GATT_INPROGRESS_COOLDOWN)
-        await self._async_wait_for_connect_window(reason="GATT cache recovery")
+        await self.async_wait_for_connect_window(reason="GATT cache recovery")
         self._async_refresh_ble_device()
         self._log_ha_ble_cache("after clear_cache, before GATT reconnect")
         return await self._async_connect_and_settle()
@@ -489,11 +490,13 @@ class MerossBLEDevice:
             return False
         return (time.monotonic() - self._last_adv_monotonic) <= GATT_FRESH_ADV_SECONDS
 
-    async def _async_wait_for_connect_window(self, *, reason: str) -> None:
+    async def async_wait_for_connect_window(
+        self, *, reason: str, require_new: bool = False
+    ) -> None:
         """Wait for a live advertisement; macOS cache is not a connect window."""
         if self._wait_advertisement is None:
             return
-        if self._adv_is_fresh():
+        if not require_new and self._adv_is_fresh():
             _LOGGER.debug(
                 "%s: %s — heard advertisement ≤%.0fs ago, connecting",
                 self.address,
@@ -515,11 +518,14 @@ class MerossBLEDevice:
                 GATT_ADV_WAIT_TIMEOUT,
             )
 
-    async def _async_prepare_gatt_attempt(self, attempt: int) -> None:
+    async def _async_prepare_gatt_attempt(
+        self, attempt: int, *, require_new: bool = False
+    ) -> None:
         """Connect immediately first; after a failure wait for a live advertisement."""
         if attempt > 1:
-            await self._async_wait_for_connect_window(
-                reason=f"GATT retry {attempt}/{self.retry_count}"
+            await self.async_wait_for_connect_window(
+                reason=f"GATT retry {attempt}/{self.retry_count}",
+                require_new=require_new,
             )
         self._async_refresh_ble_device()
 
@@ -718,7 +724,8 @@ class MerossBLEDevice:
 
     async def identify(self) -> bool:
         """Send Identify (beep/flash) over GATT."""
-        await self._async_wait_for_connect_window(reason="Identify")
+        if self.model is not MerossModel.MS120:
+            await self.async_wait_for_connect_window(reason="Identify")
         frame = build_identify_frame(self.subdev_type, self._next_msg_id())
         _LOGGER.debug(
             "%s: Identify GATT write starting frame=%s",
@@ -741,9 +748,6 @@ class MerossBLEDevice:
 
     async def async_read_display_temperature_unit(self) -> DisplayTemperatureUnit:
         """Read the temperature unit shown on the device screen."""
-        await self._async_wait_for_connect_window(
-            reason="Read display temperature unit"
-        )
         query = build_display_temperature_unit_query(
             self.subdev_type, self._next_msg_id()
         )
@@ -754,7 +758,6 @@ class MerossBLEDevice:
         self, unit: DisplayTemperatureUnit
     ) -> DisplayTemperatureUnit:
         """Set the screen unit and read the actual setting on the same connection."""
-        await self._async_wait_for_connect_window(reason="Set display temperature unit")
         frame = build_display_temperature_unit_write(
             self.subdev_type, self._next_msg_id(), unit
         )
@@ -782,7 +785,6 @@ class MerossBLEDevice:
 
     async def async_read_buzzer_settings(self) -> int:
         """Read the MS120 alarm sound byte."""
-        await self._async_wait_for_connect_window(reason="Read buzzer settings")
         query = build_buzzer_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(query, response_tag=TAG_BUZZER)
         return self._decode_buzzer(raw)
@@ -810,7 +812,6 @@ class MerossBLEDevice:
         """Set the MS120 alarm sound byte and read it back."""
         if not 0 <= value <= 0xFF:
             raise MerossBLEError(f"Invalid buzzer value: {value}")
-        await self._async_wait_for_connect_window(reason="Set buzzer settings")
         frame = build_buzzer_write(self.subdev_type, self._next_msg_id(), value)
         query = build_buzzer_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
@@ -852,7 +853,6 @@ class MerossBLEDevice:
 
     async def async_read_display_parameter(self) -> DisplayParameter:
         """Read the measurement shown on the MS120 device screen."""
-        await self._async_wait_for_connect_window(reason="Read display parameter")
         query = build_display_parameter_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(query, response_tag=TAG_PRIVATE_SETTINGS)
         return self._decode_display_parameter(raw)
@@ -861,7 +861,6 @@ class MerossBLEDevice:
         self, parameter: DisplayParameter
     ) -> DisplayParameter:
         """Set the screen display parameter and read the actual setting back."""
-        await self._async_wait_for_connect_window(reason="Set display parameter")
         frame = build_display_parameter_write(
             self.subdev_type, self._next_msg_id(), parameter
         )
@@ -884,6 +883,45 @@ class MerossBLEDevice:
             "%s: Display parameter confirmed: %s", self.address, parameter.name
         )
         return parameter
+
+    async def async_read_alarm_rules(self) -> list[AlarmRule]:
+        """Discover the alarm rules actually reported by the MS120."""
+        _LOGGER.debug("%s: Read alarm conditions — connecting directly", self.address)
+        query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(query, response_tag=TAG_SUB_PROTOCOL)
+        rules = self._decode_alarm_rules(raw)
+        _LOGGER.debug("%s: MS120 alarm conditions reported: %s", self.address, rules)
+        return rules
+
+    async def async_set_alarm_rules(self, rules: list[AlarmRule]) -> None:
+        """Write the changed rules and check the readback on the same link."""
+        if not rules:
+            return
+        _LOGGER.debug("%s: Set alarm conditions — connecting directly", self.address)
+        frame = build_alarm_write(self.subdev_type, self._next_msg_id(), rules)
+        query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            frame, response_tag=TAG_SUB_PROTOCOL, readback_frame=query
+        )
+        reported = self._decode_alarm_rules(raw)
+        if not all(rule in reported for rule in rules):
+            raise MerossBLEError(
+                f"Alarm rule mismatch: expected {rules}, reported {reported}"
+            )
+        _LOGGER.debug("%s: MS120 alarm conditions confirmed: %s", self.address, rules)
+
+    def _decode_alarm_rules(self, raw: bytes) -> list[AlarmRule]:
+        """Distinguish an unreadable reply from firmware reporting no rules."""
+        if parse_ack_code(raw) not in (None, ACK_SUCCESS) or not any(
+            tag == TAG_SUB_PROTOCOL for tag, _ in iter_tlvs(raw)
+        ):
+            raise MerossBLEError(f"Missing alarm settings (notify={raw.hex()})")
+        try:
+            return parse_alarm_rules(raw)
+        except ValueError as err:
+            raise MerossBLEError(
+                f"Invalid alarm settings: {err} (notify={raw.hex()})"
+            ) from err
 
     async def async_read_temperature_calibration(self) -> float:
         """Read the temperature calibration offset in degrees Celsius."""
@@ -912,19 +950,17 @@ class MerossBLEDevice:
     async def _async_read_calibration(
         self, subtag: int, scale: float, label: str
     ) -> float:
-        await self._async_wait_for_connect_window(reason=f"Read {label}")
-        query = build_calibration_query(self.subdev_type, self._next_msg_id())
+        query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(query, response_tag=TAG_SUB_PROTOCOL)
         return self._decode_calibration(raw, subtag, scale, label)
 
     async def _async_set_calibration(
         self, subtag: int, value: float, scale: float, label: str
     ) -> float:
-        await self._async_wait_for_connect_window(reason=f"Set {label}")
         frame = build_calibration_write(
             self.subdev_type, self._next_msg_id(), subtag, value, scale
         )
-        query = build_calibration_query(self.subdev_type, self._next_msg_id())
+        query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
             frame, response_tag=TAG_SUB_PROTOCOL, readback_frame=query
         )
@@ -1160,7 +1196,9 @@ class MerossBLEDevice:
         last_error: Exception | None = None
         for attempt in range(1, self.retry_count + 1):
             try:
-                await self._async_prepare_gatt_attempt(attempt)
+                await self._async_prepare_gatt_attempt(
+                    attempt, require_new=self.model is MerossModel.MS120
+                )
                 if self._gatt_lock is not None:
                     async with self._gatt_lock:
                         return await self._execute_once(

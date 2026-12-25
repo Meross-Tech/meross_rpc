@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
 from aiorefoss.common import ConnectionOptions
@@ -11,7 +12,8 @@ from aiorefoss.exceptions import (
     MacAddressMismatchError,
 )
 from aiorefoss.rpc_device import RpcDevice
-
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
@@ -27,9 +29,11 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.singleton import singleton
 
 from .ble import async_setup_bluetooth_entry, async_unload_bluetooth_entry
-from .const import is_bluetooth_connection
+from .ble.const import CONF_MODEL, MerossModel
+from .const import DOMAIN, LOGGER, is_bluetooth_connection
 from .coordinator import RefossConfigEntry, RefossCoordinator, RefossEntryData
 
 PLATFORMS: Final = [
@@ -43,10 +47,31 @@ PLATFORMS: Final = [
 ]
 
 
+@singleton(f"{DOMAIN}_ms120_frontend")
+async def _async_register_ms120_frontend(hass: HomeAssistant) -> None:
+    """Serve the frontend modules and load only the MS120 entry point."""
+    url = f"/{DOMAIN}/frontend"
+    path = Path(__file__).with_name("frontend")
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(url, str(path), cache_headers=False)]
+    )
+    frontend.add_extra_js_url(hass, f"{url}/ms120.js")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Meross from a config entry (Wi-Fi or Bluetooth)."""
     if is_bluetooth_connection(entry.data):
-        return await async_setup_bluetooth_entry(hass, entry)
+        loaded = await async_setup_bluetooth_entry(hass, entry)
+        if (
+            loaded
+            and entry.data[CONF_MODEL] == MerossModel.MS120
+            and "frontend" in hass.config.components
+        ):
+            try:
+                await _async_register_ms120_frontend(hass)
+            except (OSError, RuntimeError, ValueError):
+                LOGGER.exception("Could not register the MS120 frontend")
+        return loaded
     return await _async_setup_wifi_entry(hass, entry)
 
 
