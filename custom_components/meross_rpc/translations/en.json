@@ -295,6 +295,9 @@
       "test_buzzer": {
         "name": "Sound setting - 2 - Test"
       },
+      "mute_alarm": {
+        "name": "Mute alarm"
+      },
       "save_buzzer": {
         "name": "Sound setting - 3 - Save"
       }
@@ -314,6 +317,15 @@
         "state": {
           "celsius": "Celsius (°C)",
           "fahrenheit": "Fahrenheit (°F)"
+        }
+      },
+      "mute_duration": {
+        "name": "Mute duration (Button action)",
+        "state": {
+          "current_alarm": "Until this alarm clears",
+          "minutes_10": "10 minutes",
+          "minutes_30": "30 minutes",
+          "minutes_60": "60 minutes"
         }
       },
       "buzzer_sound": {
@@ -344,6 +356,12 @@
     },
     "buzzer_test_failed": {
       "message": "Could not test the device alarm sound. Wake the device with its physical button and try again."
+    },
+    "mute_duration_failed": {
+      "message": "Could not confirm the mute duration on the MS120. Wake the device and check that the firmware supports this setting."
+    },
+    "alarm_mute_failed": {
+      "message": "Could not confirm alarm mute. Check the MS120 before retrying."
     },
     "buzzer_save_failed": {
       "message": "Could not save the device alarm sound. Wake the device with its physical button and try again."

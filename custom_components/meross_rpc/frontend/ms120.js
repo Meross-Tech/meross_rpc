@@ -1,4 +1,5 @@
 import { openAlarms } from "./alarm.js";
+import { watchMuteButton } from "./button-action.js";
 import { groupSoundControls } from "./sound.js";
 import { styles, wakeHintStyles } from "./styles.js";
 
@@ -27,6 +28,7 @@ function onRoute() {
   if (mounted && (mounted.deviceId !== id || !mounted.isConnected)) {
     layout.disconnect();
     mounted.restoreSound?.();
+    mounted.restoreMute?.();
     mounted.wakeHint.remove();
     mounted.shadowRoot.querySelector("dialog")?.close();
     mounted.remove();
@@ -63,6 +65,7 @@ function onRoute() {
     container.prepend(hint);
     mounted.wakeHint = hint;
     container.append(mounted);
+    mounted.restoreMute = watchMuteButton(card, entry);
     mounted.restoreSound = groupSoundControls(root, card, entry);
     layout.observe(page.shadowRoot, { childList: true, subtree: true });
     return;

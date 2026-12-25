@@ -124,6 +124,41 @@ def ack(value=b"\x00\x00", msg_id=1, subdev=C.SUBDEV_MS120):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_mute_action_has_no_duration(self) -> None:
+        frame = P.build_alarm_mute_frame(C.SUBDEV_MS120, 9)
+        self.assertEqual(frame[5:-4], bytes.fromhex("13 09 27 0002 82 02"))
+        self.assertTrue(P.response_matches(frame, C.SUBDEV_MS120, 9))
+
+    def test_mute_duration_has_no_action(self) -> None:
+        query = P.build_mute_duration_query(C.SUBDEV_MS120, 1)
+        self.assertEqual(query[7:-4], bytes.fromhex("02 0001 41"))
+        for duration, fields in (
+            (C.AlarmMuteDuration.CURRENT_ALARM, "00 00"),
+            (C.AlarmMuteDuration.MINUTES_10, "00 0a"),
+            (C.AlarmMuteDuration.MINUTES_30, "00 1e"),
+            (C.AlarmMuteDuration.MINUTES_60, "00 3c"),
+        ):
+            with self.subTest(duration=duration):
+                frame = P.build_mute_duration_write(C.SUBDEV_MS120, 9, duration)
+                self.assertEqual(frame[7:-4], bytes.fromhex("41 0002 " + fields))
+                self.assertTrue(P.response_matches(frame, C.SUBDEV_MS120, 9))
+                self.assertEqual(P.parse_mute_duration(frame), duration)
+
+    def test_invalid_mute_settings_are_unknown(self) -> None:
+        for fields in ("", "01 01", "00", "00 0a 01", "00 00 00 0a", "00 ff"):
+            with self.subTest(fields=fields):
+                frame = P.build_meross_frame(
+                    C.SUBDEV_MS120, 1, P.build_tlv(0x41, bytes.fromhex(fields))
+                )
+                self.assertIsNone(P.parse_mute_duration(frame))
+
+    def test_mute_duration_ignores_alarm_controls_and_other_button_fields(self) -> None:
+        alarm = P.build_tlv(0x27, bytes.fromhex("83 02 84 58"))
+        self.assertIsNone(P.parse_mute_duration(P.build_meross_frame(C.SUBDEV_MS120, 1, alarm)))
+        settings = P.build_tlv(0x41, bytes.fromhex("01 01 00 00"))
+        frame = P.build_meross_frame(C.SUBDEV_MS120, 1, alarm + settings)
+        self.assertIs(P.parse_mute_duration(frame), C.AlarmMuteDuration.CURRENT_ALARM)
+
     def test_identify_wire_format(self):
         request = P.build_identify_frame(C.SUBDEV_MS120, 7)
         self.assertEqual(request[7:-4], bytes.fromhex("01 00 01 05"))
@@ -174,6 +209,99 @@ class ProtocolTests(unittest.TestCase):
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.device = M.device.MerossBLEDevice(SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"), C.MerossModel.MS120, retry_count=1)
+
+    async def test_alarm_mute_direct_single_write(self) -> None:
+        self.device._wait_advertisement = AsyncMock()
+        self.device._execute_once = AsyncMock(return_value=ack())
+        self.device.set_buzzer_pending_value(0x84)
+        self.device.data["alarm_status"] = 1
+        await self.device.async_mute_alarm()
+        self.device._wait_advertisement.assert_not_awaited()
+        self.device._execute_once.assert_awaited_once_with(
+            P.build_alarm_mute_frame(C.SUBDEV_MS120, 1),
+            response_tag=C.TAG_ACK,
+            readback_frame=None,
+        )
+        self.assertEqual(self.device._buzzer_pending_value, 0x84)
+
+    async def test_alarm_mute_requires_success_ack(self) -> None:
+        self.device.data["alarm_status"] = 2
+        for raw in (b"", ack(b"\x00\x02"), ack(b"\x00\x00\x00")):
+            self.device._request_raw = AsyncMock(return_value=raw)
+            with self.subTest(raw=raw), self.assertRaises(M.device.MerossBLEError):
+                await self.device.async_mute_alarm()
+            self.device._request_raw.assert_awaited_once()
+
+    async def test_other_models_cannot_send_alarm_mute(self) -> None:
+        self.device.model = C.MerossModel.MS220
+        self.device._request_raw = AsyncMock()
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_mute_alarm()
+        self.device._request_raw.assert_not_awaited()
+
+    async def test_alarm_appears_and_clears_from_bluetooth(self) -> None:
+        self.device._request_raw = AsyncMock(return_value=ack())
+        self.assertFalse(self.device.alarm_active)
+        for status, active in ((0, False), (4, True), (0, False), (255, False)):
+            with self.subTest(status=status):
+                adv = SimpleNamespace(
+                    device=self.device._device, events=[], rssi=-45,
+                    data={"alarm_status": status},
+                )
+                self.device.update_from_advertisement(adv)
+                self.assertIs(self.device.alarm_active, active)
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_mute_alarm()
+        self.device._request_raw.assert_not_awaited()
+
+    async def test_alarm_clears_while_waiting_for_connection(self) -> None:
+        client = SimpleNamespace(
+            write_gatt_char=AsyncMock(), stop_notify=AsyncMock(), disconnect=AsyncMock()
+        )
+        self.device._async_establish_connection = AsyncMock(return_value=client)
+        self.device._async_start_notify = AsyncMock()
+        self.device.data["alarm_status"] = 0
+        self.assertEqual(
+            await self.device._execute_once(P.build_alarm_mute_frame(C.SUBDEV_MS120, 1)),
+            b"",
+        )
+        client.write_gatt_char.assert_not_awaited()
+        client.disconnect.assert_awaited_once()
+
+    async def test_duration_requires_device_report_after_write(self) -> None:
+        self.device._request_raw = AsyncMock(return_value=ack())
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_set_mute_duration(C.AlarmMuteDuration.MINUTES_30)
+        self.device._request_raw.assert_awaited_once_with(
+            P.build_mute_duration_write(C.SUBDEV_MS120, 1, C.AlarmMuteDuration.MINUTES_30),
+            response_tag=0x41,
+            readback_frame=P.build_mute_duration_query(C.SUBDEV_MS120, 2),
+        )
+
+    async def test_change_duration_requires_matching_readback(self) -> None:
+        old = C.AlarmMuteDuration.MINUTES_10
+        new = C.AlarmMuteDuration.MINUTES_30
+        report = P.build_mute_duration_write(C.SUBDEV_MS120, 1, old)
+        self.device._request_raw = AsyncMock(side_effect=[report, report])
+        self.assertEqual(await self.device.async_read_mute_duration(), old)
+        with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
+            await self.device.async_set_mute_duration(new)
+        self.device._request_raw.assert_awaited_with(
+            P.build_mute_duration_write(C.SUBDEV_MS120, 2, new),
+            response_tag=0x41,
+            readback_frame=P.build_mute_duration_query(C.SUBDEV_MS120, 3),
+        )
+
+    async def test_duration_does_not_affect_mute_command(self) -> None:
+        duration = C.AlarmMuteDuration.MINUTES_60
+        report = P.build_mute_duration_write(C.SUBDEV_MS120, 1, duration)
+        self.device._request_raw = AsyncMock(side_effect=[report, ack()])
+        self.assertEqual(await self.device.async_set_mute_duration(duration), duration)
+        self.device.data["alarm_status"] = 4
+        await self.device.async_mute_alarm()
+        self.device._request_raw.assert_awaited_with(
+            P.build_alarm_mute_frame(C.SUBDEV_MS120, 3)
+        )
 
     async def test_identify_accepts_both_success_formats(self):
         for value in (b"\x00", b"\x00\x00"):
@@ -295,7 +423,7 @@ class CalibrationProtocolTests(unittest.TestCase):
         )
 
 
-class CalibrationDeviceTests(unittest.IsolatedAsyncioTestCase):
+class GattSettingsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.device = M.device.MerossBLEDevice(
             SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
@@ -328,6 +456,22 @@ class CalibrationDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._async_start_notify = AsyncMock(side_effect=subscribe)
         self.device._async_establish_connection = AsyncMock(return_value=client)
         return client
+
+    async def test_mute_duration_round_trip_without_active_alarm(self) -> None:
+        query = bytes.fromhex("02 0001 41")
+        write = bytes.fromhex("41 0002 00 1e")
+        client = self.mock_gatt({
+            query: ((0, bytes.fromhex("41 0004 01 01 00 1e")),),
+            write: ((0, bytes.fromhex("03 0001 00")),),
+        })
+        duration = C.AlarmMuteDuration.MINUTES_30
+        self.assertIs(await self.device.async_read_mute_duration(), duration)
+        self.assertIs(await self.device.async_set_mute_duration(duration), duration)
+        self.assertEqual(
+            [call.args[1][7:-4] for call in client.write_gatt_char.await_args_list],
+            [query, write, query],
+        )
+        self.assertEqual(client.disconnect.await_count, 2)
 
     async def test_read_temperature_calibration(self) -> None:
         self.mock_gatt(
@@ -447,30 +591,41 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(caught.exception.translation_domain, "meross_rpc")
             self.assertEqual(caught.exception.translation_key, "identify_failed")
 
-    async def test_setup_reload_keeps_same_id(self):
+    async def test_mute_button_reports_activity_and_sends_no_duration(self) -> None:
+        self.coordinator.device.async_mute_alarm = mute = AsyncMock()
+        self.coordinator.device.alarm_active = False
+        button = M.button.MerossAlarmMuteButton(self.coordinator)
+        self.assertEqual(button.extra_state_attributes, {"alarm_active": False})
+        self.coordinator.device.alarm_active = True
+        self.assertEqual(button.extra_state_attributes, {"alarm_active": True})
+        await button.async_press()
+        mute.assert_awaited_once_with()
+        mute.side_effect = M.device.MerossBLEError("no ACK")
+        with self.assertRaises(M.HAError) as caught:
+            await button.async_press()
+        self.assertEqual(caught.exception.translation_key, "alarm_mute_failed")
+
+    async def test_setup_reload_keeps_same_id(self) -> None:
         entities = []
         for _ in range(2):
             await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
-        self.assertEqual(len(entities), 6)
         self.assertEqual(
             [b._attr_unique_id for b in entities],
             [
                 "aabbccddeeff-identify",
                 "aabbccddeeff-test-buzzer",
                 "aabbccddeeff-save-buzzer",
-                "aabbccddeeff-identify",
-                "aabbccddeeff-test-buzzer",
-                "aabbccddeeff-save-buzzer",
-            ],
+                "aabbccddeeff-mute-alarm",
+            ] * 2,
         )
 
-    async def test_all_models_get_button(self):
+    async def test_all_models_get_button(self) -> None:
         for model in C.MerossModel:
             with self.subTest(model=model):
                 self.coordinator.model = model
                 entities = []
                 await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
-                expected_count = 3 if model is C.MerossModel.MS120 else 1
+                expected_count = 4 if model is C.MerossModel.MS120 else 1
                 self.assertEqual(len(entities), expected_count)
                 self.assertEqual(entities[0]._attr_unique_id, "aabbccddeeff-identify")
 
@@ -803,6 +958,35 @@ class DisplayParameterSelectTests(unittest.IsolatedAsyncioTestCase):
             await self.select.async_select_option("vpd")
         self.assertEqual(caught.exception.translation_key, "display_parameter_failed")
         self.assertEqual(self.select._attr_current_option, "temperature")
+
+
+class MuteDurationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_mute_duration=AsyncMock(return_value=C.AlarmMuteDuration.CURRENT_ALARM),
+            async_set_mute_duration=AsyncMock(return_value=C.AlarmMuteDuration.MINUTES_10),
+        )
+        self.select = M.select.MerossMuteDurationSelect(
+            SimpleNamespace(device=self.device, base_unique_id="ms120")
+        )
+        self.select.async_write_ha_state = Mock()
+
+    async def test_configure_without_alarm(self) -> None:
+        await self.select.async_update()
+        self.assertEqual(self.select._attr_current_option, "current_alarm")
+        await self.select.async_select_option("minutes_10")
+        self.device.async_set_mute_duration.assert_awaited_once_with(
+            C.AlarmMuteDuration.MINUTES_10
+        )
+        self.assertEqual(self.select._attr_current_option, "minutes_10")
+
+    async def test_rejected_setting_is_not_shown_as_saved(self) -> None:
+        await self.select.async_update()
+        self.device.async_set_mute_duration.side_effect = M.device.MerossBLEError("no ACK")
+        with self.assertRaises(M.HAError) as caught:
+            await self.select.async_select_option("minutes_30")
+        self.assertEqual(caught.exception.translation_key, "mute_duration_failed")
+        self.assertIsNone(self.select._attr_current_option)
 
 
 class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):

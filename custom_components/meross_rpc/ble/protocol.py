@@ -13,6 +13,8 @@ from .const import (
     SPECIAL_HEARTBEAT,
     SPECIAL_IDENTIFY,
     TAG_ACK,
+    TAG_ALARM_CONTROL,
+    TAG_BUTTON_SETTINGS,
     TAG_BUZZER,
     TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HISTORY_DELETE,
@@ -25,6 +27,7 @@ from .const import (
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
     TRIGGER_SRC_HA_BLE,
+    AlarmMuteDuration,
     DisplayParameter,
     DisplayTemperatureUnit,
 )
@@ -97,6 +100,43 @@ def build_display_temperature_unit_write(
     return build_meross_frame(
         subdev_type, msg_id, build_tlv(TAG_DISPLAY_TEMPERATURE_UNIT, bytes([unit]))
     )
+
+
+def build_alarm_mute_frame(subdev_type: int, msg_id: int) -> bytes:
+    """Request silence. The device decides whether and for how long to mute."""
+    controls = bytes([0x82, 0x02])
+    return build_meross_frame(subdev_type, msg_id, build_tlv(TAG_ALARM_CONTROL, controls))
+
+
+def build_mute_duration_query(subdev_type: int, msg_id: int) -> bytes:
+    """Read the mute duration shared by the app and physical button."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_BUTTON_SETTINGS]))
+    )
+
+
+def build_mute_duration_write(
+    subdev_type: int, msg_id: int, duration: AlarmMuteDuration
+) -> bytes:
+    """Set only function 0, leaving button enablement unchanged."""
+    fields = bytes([0x00, AlarmMuteDuration(duration)])
+    return build_meross_frame(subdev_type, msg_id, build_tlv(TAG_BUTTON_SETTINGS, fields))
+
+
+def parse_mute_duration(payload: bytes) -> AlarmMuteDuration | None:
+    """Require a complete, unambiguous duration from the firmware."""
+    minutes = None
+    for tag, data in iter_tlvs(payload):
+        if tag != TAG_BUTTON_SETTINGS:
+            continue
+        if len(data) % 2:
+            return None
+        for key, value in zip(data[::2], data[1::2], strict=True):
+            if key == 0:
+                if minutes is not None:
+                    return None
+                minutes = value
+    return AlarmMuteDuration(minutes) if minutes in AlarmMuteDuration else None
 
 
 def build_buzzer_query(subdev_type: int, msg_id: int) -> bytes:

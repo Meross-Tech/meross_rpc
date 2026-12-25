@@ -15,6 +15,7 @@ from .ble.const import (
     BUZZER_SOUND_MASK,
     DOMAIN,
     LOGGER,
+    AlarmMuteDuration,
     BuzzerSound,
     DisplayParameter,
     DisplayTemperatureUnit,
@@ -38,6 +39,7 @@ async def async_setup_entry(
             MerossDisplayTemperatureUnitSelect(coordinator),
             MerossDisplayParameterSelect(coordinator),
             MerossBuzzerSoundSelect(coordinator),
+            MerossMuteDurationSelect(coordinator),
         ]
     )
 
@@ -154,6 +156,65 @@ class MerossDisplayParameterSelect(MerossBLEEntity, SelectEntity):
             self.async_write_ha_state()
             if current != requested:
                 raise _parameter_write_error()
+
+
+class MerossMuteDurationSelect(MerossBLEEntity, SelectEntity):
+    """Set the duration used by the firmware when a mute action arrives."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "mute_duration"
+    _attr_options = [duration.name.lower() for duration in AlarmMuteDuration]
+    _attr_icon = "mdi:timer-outline"
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}-mute-duration"
+        self._lock = asyncio.Lock()
+
+    async def async_added_to_hass(self) -> None:
+        """Start the read without blocking other entities."""
+        await super().async_added_to_hass()
+        task = self.coordinator.config_entry.async_create_background_task(
+            self.hass, self._async_read_initial_duration(), "read_mute_duration"
+        )
+        self.async_on_remove(task.cancel)
+
+    async def _async_read_initial_duration(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read mute duration"
+        )
+        if self._attr_current_option is None:
+            await self.async_update()
+            self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        """Show only a value reported by this device."""
+        async with self._lock:
+            try:
+                duration = await self.coordinator.device.async_read_mute_duration()
+            except MerossBLEError as err:
+                self._attr_current_option = None
+                LOGGER.debug("Could not read MS120 mute duration: %s", err)
+            else:
+                self._attr_current_option = duration.name.lower()
+
+    async def async_select_option(self, option: str) -> None:
+        """Changing this setting must never silence an alarm."""
+        requested = AlarmMuteDuration[option.upper()]
+        async with self._lock:
+            try:
+                duration = await self.coordinator.device.async_set_mute_duration(requested)
+            except MerossBLEError as err:
+                LOGGER.warning("Could not set MS120 mute duration: %s", err)
+                self._attr_current_option = None
+                self.async_write_ha_state()
+                raise HomeAssistantError(
+                    "Could not confirm the mute duration on the MS120.",
+                    translation_domain=DOMAIN,
+                    translation_key="mute_duration_failed",
+                ) from err
+            self._attr_current_option = duration.name.lower()
+            self.async_write_ha_state()
 
 
 class MerossBuzzerSoundSelect(MerossBLEEntity, SelectEntity):

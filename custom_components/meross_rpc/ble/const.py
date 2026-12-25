@@ -77,6 +77,8 @@ TAG_SPECIAL = 0x01
 TAG_QUERY = 0x02
 TAG_ACK = 0x03
 TAG_HISTORY_DELETE = 0x07
+TAG_ALARM_CONTROL = 0x27
+TAG_BUTTON_SETTINGS = 0x41
 TAG_TEMP_HISTORY_COUNT = 0x46
 TAG_TEMP_HISTORY_DATA = 0x47
 TAG_HUMI_HISTORY_COUNT = 0x48
@@ -100,6 +102,15 @@ CONF_TEMP_HISTORY_LAST_TS = "temp_history_last_ts"
 CONF_HUMI_HISTORY_LAST_TS = "humidity_history_last_ts"
 # Set after first successful Identify on add/bind (not resent on reload).
 CONF_BOUND_IDENTIFY_DONE = "bound_identify_done"
+
+
+class AlarmMuteDuration(IntEnum):
+    """Shared MS120 mute duration in minutes, or zero for this alarm only."""
+
+    CURRENT_ALARM = 0
+    MINUTES_10 = 10
+    MINUTES_30 = 30
+    MINUTES_60 = 60
 
 
 class DisplayTemperatureUnit(IntEnum):

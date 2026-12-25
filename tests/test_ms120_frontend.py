@@ -38,7 +38,7 @@ class MS120FrontendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asset.url_path, "/meross_rpc/frontend")
         directory = Path(asset.path)
         self.assertEqual(directory, Path(meross_rpc.__file__).with_name("frontend"))
-        for module in ("ms120.js", "alarm.js", "sound.js", "styles.js"):
+        for module in ("ms120.js", "alarm.js", "button-action.js", "sound.js", "styles.js"):
             with self.subTest(module=module):
                 self.assertTrue((directory / module).is_file())
         self.assertFalse(asset.cache_headers)

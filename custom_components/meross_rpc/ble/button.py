@@ -1,4 +1,4 @@
-"""BLE各型号的Identify按钮，复用设备层的蓝牙识别命令。"""
+"""Identify and MS120 alarm sound actions for Meross Bluetooth devices."""
 
 from __future__ import annotations
 
@@ -21,13 +21,14 @@ async def async_setup_entry(
     entry: MerossBLEConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """为BLE设备注册Identify按钮，不改变Wi-Fi按钮。"""
+    """Register BLE buttons for this model."""
     coordinator = entry.runtime_data
     entities: list[MerossBLEEntity] = [MerossBLEIdentifyButton(coordinator)]
     if coordinator.model is MerossModel.MS120:
         entities.extend(
             [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
         )
+        entities.append(MerossAlarmMuteButton(coordinator))
     async_add_entities(entities)
 
 
@@ -60,6 +61,37 @@ class MerossBLEIdentifyButton(MerossBLEEntity, ButtonEntity):
             ) from err
         finally:
             self.coordinator.async_update_listeners()
+
+
+class MerossAlarmMuteButton(MerossBLEEntity, ButtonEntity):
+    """Silence an alarm without changing the sound selection."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:volume-off"
+    _attr_translation_key = "mute_alarm"
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}-mute-alarm"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool]:
+        """Allow the device page to show the action only during an alarm."""
+        return {"alarm_active": self.coordinator.device.alarm_active}
+
+    async def async_press(self) -> None:
+        """Send only the mute action."""
+        try:
+            await self.coordinator.device.async_mute_alarm()
+        except (MerossBLEError, OSError, TimeoutError) as err:
+            LOGGER.warning(
+                "%s: Alarm mute failed: %s", self.coordinator.base_unique_id, err
+            )
+            raise HomeAssistantError(
+                "Could not confirm alarm mute. Check the MS120 before retrying.",
+                translation_domain=DOMAIN,
+                translation_key="alarm_mute_failed",
+            ) from err
 
 
 class MerossBuzzerTestButton(MerossBLEEntity, ButtonEntity):
