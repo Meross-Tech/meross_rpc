@@ -69,6 +69,11 @@ PLATFORMS_BY_MODEL: dict[MerossModel, list[Platform]] = {
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
         Platform.EVENT,
+        Platform.BUTTON,
+        Platform.NUMBER,
+        Platform.SELECT,
+        Platform.SWITCH,
+        Platform.TEXT,
     ],
 }
 
