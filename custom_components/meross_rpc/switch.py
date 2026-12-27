@@ -22,7 +22,9 @@ async def async_setup_entry(
     from .const import is_bluetooth_connection
 
     if is_bluetooth_connection(config_entry.data):
-        # No BLE switch models currently.
+        from .ble.ms700_entities import async_add_ms700_entities
+
+        async_add_ms700_entities(config_entry, async_add_entities, "switch")
         return
 
     coordinator = config_entry.runtime_data.coordinator

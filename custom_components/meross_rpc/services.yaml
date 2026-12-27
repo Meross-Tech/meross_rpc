@@ -1,0 +1,278 @@
+ms700_display:
+  name: MS700 Display konfigurieren
+  description: Liest die Einstellungen und schreibt die angegebenen Änderungen.
+  fields:
+    device_id:
+      name: MS700
+      description: Bei mehreren MS700 das gewünschte Gerät wählen.
+      selector:
+        device:
+          integration: meross_rpc
+          model: Meross MS700
+    seite2:
+      name: Seite 2
+      selector:
+        boolean:
+    seite3:
+      name: Seite 3
+      selector:
+        boolean:
+    anzeigedauer:
+      name: Anzeigedauer in Sekunden
+      selector:
+        number:
+          min: 5
+          max: 20
+          step: 1
+    helligkeit:
+      name: Helligkeit (1 Niedrig, 2 Mittel, 3 Hoch)
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 1
+    aufwecken:
+      name: Aufwecken durch Bewegung
+      selector:
+        boolean:
+
+ms700_taste:
+  name: MS700 Taste konfigurieren
+  description: Liest oder schreibt Text und Symbol einer Taste.
+  fields:
+    device_id:
+      name: MS700
+      description: Bei mehreren MS700 das gewünschte Gerät wählen.
+      selector:
+        device:
+          integration: meross_rpc
+          model: Meross MS700
+    seite:
+      name: Seite
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 1
+    taste:
+      name: Taste
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 3
+          step: 1
+    text:
+      name: Text
+      selector:
+        text:
+    symbolnummer:
+      name: Symbolnummer (1 Standard, 2 Haken)
+      selector:
+        number:
+          min: 1
+          max: 2
+          step: 1
+    symbol:
+      name: Symbol aus der Bibliothek
+      selector:
+        select:
+          options:
+            - value: meross_01
+              label: "Schild mit Haken"
+            - value: meross_02
+              label: "Schild mit Haken · Variante"
+            - value: meross_03
+              label: "Vorhang"
+            - value: meross_04
+              label: "Vorhang · Variante"
+            - value: meross_05
+              label: "Luftballons"
+            - value: meross_06
+              label: "Luftballons · Variante"
+            - value: meross_07
+              label: "Hereinkommen"
+            - value: meross_08
+              label: "Hereinkommen · Variante"
+            - value: meross_09
+              label: "Hinausgehen"
+            - value: meross_10
+              label: "Hinausgehen · Variante"
+            - value: meross_11
+              label: "Energiesparen"
+            - value: meross_12
+              label: "Energiesparen · Variante"
+            - value: meross_13
+              label: "Schlafen"
+            - value: meross_14
+              label: "Schlafen · Variante"
+            - value: meross_15
+              label: "Nachtlicht"
+            - value: meross_16
+              label: "Nachtlicht · Variante"
+            - value: meross_17
+              label: "Glühbirne"
+            - value: meross_18
+              label: "Glühbirne · Variante"
+            - value: meross_19
+              label: "Tischlampe"
+            - value: meross_20
+              label: "Tischlampe · Variante"
+            - value: meross_21
+              label: "LED-Streifen"
+            - value: meross_22
+              label: "LED-Streifen · Variante"
+            - value: meross_23
+              label: "Pendelleuchte"
+            - value: meross_24
+              label: "Pendelleuchte · Variante"
+            - value: meross_25
+              label: "Kamera"
+            - value: meross_26
+              label: "Kamera · Variante"
+            - value: meross_27
+              label: "Wasserkocher"
+            - value: meross_28
+              label: "Wasserkocher · Variante"
+            - value: meross_29
+              label: "Rotor"
+            - value: meross_30
+              label: "Rotor · Variante"
+            - value: meross_31
+              label: "Standventilator"
+            - value: meross_32
+              label: "Standventilator · Variante"
+            - value: meross_33
+              label: "Tischventilator"
+            - value: meross_34
+              label: "Tischventilator · Variante"
+            - value: meross_35
+              label: "Lüfter"
+            - value: meross_36
+              label: "Lüfter · Variante"
+            - value: meross_37
+              label: "Thermometer"
+            - value: meross_38
+              label: "Thermometer · Variante"
+            - value: meross_39
+              label: "Saugroboter"
+            - value: meross_40
+              label: "Saugroboter · Variante"
+            - value: meross_41
+              label: "Fenster mit Rollo"
+            - value: meross_42
+              label: "Fenster mit Rollo · Variante"
+            - value: meross_43
+              label: "Vorhang mit Fenster"
+            - value: meross_44
+              label: "Vorhang mit Fenster · Variante"
+            - value: meross_45
+              label: "Rollo"
+            - value: meross_46
+              label: "Jalousie"
+            - value: meross_47
+              label: "Waschmaschine"
+            - value: meross_48
+              label: "Waschmaschine · Variante"
+            - value: meross_49
+              label: "Sensor mit Standfuß"
+            - value: meross_50
+              label: "Sensor mit Standfuß · Variante"
+            - value: meross_51
+              label: "Rundsensor"
+            - value: meross_52
+              label: "Rundsensor · Variante"
+            - value: meross_53
+              label: "Saugroboter mit Station"
+            - value: meross_54
+              label: "Saugroboter mit Station · Variante"
+            - value: meross_55
+              label: "Mikrowelle"
+            - value: meross_56
+              label: "Mikrowelle · Variante"
+            - value: meross_57
+              label: "Monitor"
+            - value: meross_58
+              label: "Monitor · Variante"
+            - value: meross_59
+              label: "Steckdose"
+            - value: meross_60
+              label: "Steckdose · Variante"
+            - value: meross_61
+              label: "Türklingel"
+            - value: meross_62
+              label: "Türklingel · Variante"
+            - value: meross_63
+              label: "Schloss"
+            - value: meross_64
+              label: "Schloss · Variante"
+            - value: meross_65
+              label: "Doppelsteckdose"
+            - value: meross_66
+              label: "Doppelsteckdose · Variante"
+            - value: meross_67
+              label: "Klimagerät mit Luftstrom"
+            - value: meross_68
+              label: "Klimagerät mit Luftstrom · Variante"
+            - value: meross_69
+              label: "Heizgerät"
+            - value: meross_70
+              label: "Heizgerät · Variante"
+            - value: meross_71
+              label: "Standklimagerät"
+            - value: meross_72
+              label: "Standklimagerät · Variante"
+            - value: meross_73
+              label: "Klimaanlage"
+            - value: meross_74
+              label: "Klimaanlage · Variante"
+            - value: meross_75
+              label: "Pause"
+            - value: meross_76
+              label: "Wiedergabe"
+            - value: meross_77
+              label: "Herz"
+            - value: punkt
+              label: "Kreis mit Punkt"
+            - value: haken
+              label: "Haken"
+            - value: licht
+              label: "Licht"
+            - value: glocke
+              label: "Glocke"
+            - value: haus
+              label: "Haus"
+            - value: mond
+              label: "Mond"
+            - value: sonne
+              label: "Sonne"
+            - value: herz
+              label: "Herz"
+            - value: musik
+              label: "Musik"
+            - value: tuer
+              label: "Tür"
+            - value: fenster
+              label: "Fenster"
+            - value: steckdose
+              label: "Steckdose"
+            - value: ventilator
+              label: "Ventilator"
+            - value: hoch
+              label: "Hoch"
+            - value: runter
+              label: "Runter"
+            - value: stopp
+              label: "Stopp"
+
+ms700_aktualisieren:
+  name: MS700 Konfiguration einlesen
+  description: Liest Displayeinstellungen und alle neun Tasten.
+  fields:
+    device_id:
+      name: MS700
+      selector:
+        device:
+          integration: meross_rpc
+          model: Meross MS700
