@@ -86,13 +86,14 @@ def load_modules():
         "bleak.backends.device": module("bleak.backends.device", BLEDevice=object),
         "bleak.backends.scanner": module("bleak.backends.scanner", AdvertisementData=object),
         "bleak_retry_connector": module("bleak_retry_connector", BleakClientWithServiceCache=object, clear_cache=AsyncMock(), establish_connection=AsyncMock()),
-        PREFIX + ".ble.entity": module(PREFIX + ".ble.entity", MerossBLEEntity=Entity),
+        PREFIX + ".ble.entity": module(PREFIX + ".ble.entity", MerossBLEEntity=Entity, MS120Entity=Entity),
         PREFIX + ".ble.coordinator": module(PREFIX + ".ble.coordinator", MerossBLEConfigEntry=object, MerossBLEDataUpdateCoordinator=object),
     }
     with patch.dict(sys.modules, replacements):
         const = importlib.import_module(PREFIX + ".ble.const")
         protocol = importlib.import_module(PREFIX + ".ble.protocol")
         device = importlib.import_module(PREFIX + ".ble.device")
+        base = importlib.import_module(PREFIX + ".ble.devices.base")
         button = importlib.import_module(PREFIX + ".ble.button")
         select = importlib.import_module(PREFIX + ".select")
         number = importlib.import_module(PREFIX + ".number")
@@ -105,6 +106,7 @@ def load_modules():
         const=const,
         protocol=protocol,
         device=device,
+        base=base,
         button=button,
         select=select,
         number=number,
@@ -208,7 +210,7 @@ class ProtocolTests(unittest.TestCase):
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.device = M.device.MerossBLEDevice(SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"), C.MerossModel.MS120, retry_count=1)
+        self.device = M.device.create_device(SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"), C.MerossModel.MS120, retry_count=1)
 
     async def test_alarm_mute_direct_single_write(self) -> None:
         self.device._wait_advertisement = AsyncMock()
@@ -320,16 +322,18 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._wait_advertisement.assert_not_awaited()
 
     async def test_other_models_keep_identify_wake_window(self) -> None:
-        self.device.model = C.MerossModel.MS220
-        self.device._wait_advertisement = AsyncMock(return_value=True)
-        self.device._execute_once = AsyncMock(return_value=ack(subdev=C.SUBDEV_MS220))
-        self.assertTrue(await self.device.identify())
-        self.device._wait_advertisement.assert_awaited_once_with(C.GATT_ADV_WAIT_TIMEOUT)
+        for model in (C.MerossModel.MS220, C.MerossModel.MS420, C.MerossModel.MS700):
+            with self.subTest(model=model):
+                device = M.device.create_device(self.device._device, model, retry_count=1)
+                device._wait_advertisement = AsyncMock(return_value=True)
+                device._execute_once = AsyncMock(return_value=ack(subdev=device.subdev_type))
+                self.assertTrue(await device.identify())
+                device._wait_advertisement.assert_awaited_once_with(C.GATT_ADV_WAIT_TIMEOUT)
 
     async def test_wake_window_uses_cache_without_missing_method(self) -> None:
         self.device._hass = object()
         self.device._wait_advertisement = AsyncMock(return_value=True)
-        with patch.object(M.bluetooth, "async_last_service_info", return_value=SimpleNamespace(time=M.device.time.monotonic())):
+        with patch.object(M.bluetooth, "async_last_service_info", return_value=SimpleNamespace(time=M.base.time.monotonic())):
             await self.device.async_wait_for_connect_window(reason="Initial read")
         self.device._wait_advertisement.assert_not_awaited()
 
@@ -425,7 +429,7 @@ class CalibrationProtocolTests(unittest.TestCase):
 
 class GattSettingsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.device = M.device.MerossBLEDevice(
+        self.device = M.device.create_device(
             SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
             C.MerossModel.MS120,
             retry_count=1,
@@ -646,7 +650,7 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
 
 class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.device = M.device.MerossBLEDevice(
+        self.device = M.device.create_device(
             SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
             C.MerossModel.MS120,
             retry_count=1,
@@ -730,7 +734,7 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         unit = C.DisplayTemperatureUnit.FAHRENHEIT
-        with patch.object(M.device, "GATT_OPTIONAL_ACK_TIMEOUT", 0):
+        with patch.object(M.base, "GATT_OPTIONAL_ACK_TIMEOUT", 0):
             reported = await self.device.async_set_display_temperature_unit(unit)
         self.assertEqual(reported, unit)
         self.assertEqual(client.write_gatt_char.await_count, 2)
@@ -744,7 +748,7 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         with (
-            patch.object(M.device, "GATT_OPTIONAL_ACK_TIMEOUT", 0),
+            patch.object(M.base, "GATT_OPTIONAL_ACK_TIMEOUT", 0),
             self.assertRaises(M.device.MerossBLEError),
         ):
             await self.device.async_set_display_temperature_unit(
@@ -797,7 +801,7 @@ class DisplayTemperatureUnitTests(unittest.IsolatedAsyncioTestCase):
 
 class BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.device = M.device.MerossBLEDevice(
+        self.device = M.device.create_device(
             SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
             C.MerossModel.MS120,
             retry_count=1,

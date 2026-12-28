@@ -21,10 +21,11 @@ from custom_components.meross_rpc.ble.alarms import (
     parse_alarm_rules,
 )
 from custom_components.meross_rpc.ble.const import (
-    GATT_ADV_WAIT_TIMEOUT,
+    GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
     SUBDEV_MS120,
     MerossModel,
 )
+from custom_components.meross_rpc.ble.devices import base
 from custom_components.meross_rpc.ble.protocol import (
     build_meross_frame,
     build_tlv,
@@ -223,7 +224,7 @@ class AlarmProtocolTests(unittest.TestCase):
 
 class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.device = device.MerossBLEDevice(
+        self.device = device.create_device(
             SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS120"),
             MerossModel.MS120,
             retry_count=1,
@@ -286,7 +287,7 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(self.sent, [QUERY])
-        with patch.object(device, "GATT_OPTIONAL_ACK_TIMEOUT", 0):
+        with patch.object(base, "GATT_OPTIONAL_ACK_TIMEOUT", 0):
             result = await self.flow.async_step_alarms(data)
         self.assertEqual(result["type"], FlowResultType.CREATE_ENTRY)
         self.assertEqual(result["data"], {"retry_count": 4})
@@ -298,13 +299,13 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_read_waits_for_new_advertisement_before_retry(self) -> None:
         self.device.retry_count = 2
-        self.device._adv_is_fresh = Mock(return_value=True)
+        self.device._adv_is_fresh = Mock(return_value=False)
         connect = self.device._async_establish_connection
         connect.side_effect = [TimeoutError(), connect.return_value]
         self.responses = [build_tlv(0xF7, TEMPERATURE)]
 
         async def wait_for_advertisement(timeout: float) -> bool:
-            self.assertEqual(timeout, GATT_ADV_WAIT_TIMEOUT)
+            self.assertEqual(timeout, GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT)
             self.assertEqual(connect.await_count, 1)
             self.assertEqual(self.sent, [])
             return True
@@ -313,6 +314,21 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
         editor = await self.flow.async_step_alarms()
         self.assertEqual(editor["type"], FlowResultType.FORM)
         self.device._wait_advertisement.assert_awaited_once()
+        self.assertEqual(connect.await_count, 2)
+        self.assertEqual(self.sent, [QUERY])
+
+    async def test_failed_read_reuses_fresh_advertisement_on_retry(self) -> None:
+        self.device.retry_count = 2
+        self.device._adv_is_fresh = Mock(return_value=True)
+        connect = self.device._async_establish_connection
+        connect.side_effect = [TimeoutError(), connect.return_value]
+        self.responses = [build_tlv(0xF7, TEMPERATURE)]
+        self.device._wait_advertisement = AsyncMock()
+
+        editor = await self.flow.async_step_alarms()
+
+        self.assertEqual(editor["type"], FlowResultType.FORM)
+        self.device._wait_advertisement.assert_not_awaited()
         self.assertEqual(connect.await_count, 2)
         self.assertEqual(self.sent, [QUERY])
 
@@ -333,7 +349,9 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
         connect.side_effect = [TimeoutError(), connect.return_value]
         result = await self.flow.async_step_alarms(data)
         self.assertEqual(result["type"], FlowResultType.CREATE_ENTRY)
-        self.device._wait_advertisement.assert_awaited_once_with(GATT_ADV_WAIT_TIMEOUT)
+        self.device._wait_advertisement.assert_awaited_once_with(
+            GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT
+        )
         self.assertEqual(self.sent, [QUERY, build_tlv(0xF7, NEW_TEMPERATURE), QUERY])
 
     async def test_no_changes_do_not_write(self) -> None:

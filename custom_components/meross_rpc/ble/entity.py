@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Coroutine
 from typing import Any
 
 from homeassistant.components.bluetooth.passive_update_coordinator import (
@@ -13,10 +14,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN, LOGGER, MANUFACTURER, MODEL_FRIENDLY_NAME
 from .coordinator import MerossBLEDataUpdateCoordinator
+from .device import MerossBLEDevice
+from .devices.ms120 import MS120Device
 
 
 class MerossBLEEntity(
-    PassiveBluetoothCoordinatorEntity[MerossBLEDataUpdateCoordinator]
+    PassiveBluetoothCoordinatorEntity[MerossBLEDataUpdateCoordinator[MerossBLEDevice]]
 ):
     """Base Meross BLE entity."""
 
@@ -51,12 +54,9 @@ class MerossBLEEntity(
         return type(self).__name__
 
     def _entity_log_value(self) -> Any:
-        native = getattr(type(self), "native_value", None)
-        if isinstance(native, property):
-            return self.native_value
-        is_on = getattr(type(self), "is_on", None)
-        if isinstance(is_on, property):
-            return self.is_on
+        for name in ("native_value", "is_on"):
+            if isinstance(getattr(type(self), name, None), property):
+                return getattr(self, name)
         return None
 
     @callback
@@ -86,3 +86,22 @@ class MerossBLEEntity(
             )
             self._last_logged_value = value
         super()._handle_coordinator_update()
+
+
+class MS120Entity(MerossBLEEntity):
+    """Base for entities registered only on the MS120 platform set."""
+
+    coordinator: MerossBLEDataUpdateCoordinator[MS120Device]
+
+    @callback
+    def _start_initial_read(self, read: Coroutine[Any, Any, None], name: str) -> None:
+        """Run the initial device query for the lifetime of this entity."""
+        task = self.coordinator.config_entry.async_create_background_task(
+            self.hass, read, name
+        )
+
+        @callback
+        def cancel_read() -> None:
+            task.cancel()
+
+        self.async_on_remove(cancel_read)

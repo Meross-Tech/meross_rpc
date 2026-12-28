@@ -25,6 +25,9 @@ DATA_BLE_GATT_LOCK = "ble_gatt_lock"
 # (device is more likely connectable right after it wakes to advertise).
 # Idle ads are often ~30s apart; keep the wait below a full minute for UI feel.
 GATT_ADV_WAIT_TIMEOUT = 35.0
+# Manual MS120 configuration retries use a short fallback. The user has
+# already been asked to wake the device before opening the dialog.
+GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT = 5.0
 # If we heard the device this recently, skip waiting and connect immediately.
 GATT_FRESH_ADV_SECONDS = 5.0
 # BlueZ / CoreBluetooth need a moment to free the slot before another connect.
@@ -209,6 +212,7 @@ def ms220_alarm_feature_enabled(sensor_key: str, data: dict) -> bool | None:
     if enable_key is None:
         return None
     return data.get(enable_key) is True
+
 
 # MS220 report_event codes (doorbell / big button; door uses status)
 MS220_EVENT_DOORBELL = 0x06

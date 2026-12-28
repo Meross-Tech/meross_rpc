@@ -22,7 +22,7 @@ from .ble.const import (
 )
 from .ble.coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .ble.device import MerossBLEError
-from .ble.entity import MerossBLEEntity
+from .ble.entity import MS120Entity
 
 PARALLEL_UPDATES = 0
 
@@ -44,26 +44,25 @@ async def async_setup_entry(
     )
 
 
-class MerossDisplayTemperatureUnitSelect(MerossBLEEntity, SelectEntity):
+class MerossDisplayTemperatureUnitSelect(MS120Entity, SelectEntity):
     """Configure the temperature unit on the device screen."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "display_temperature_unit"
-    _attr_options = [unit.name.lower() for unit in DisplayTemperatureUnit]
 
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         """Initialize the selector with no confirmed setting."""
         super().__init__(coordinator)
+        self._attr_options = [unit.name.lower() for unit in DisplayTemperatureUnit]
         self._attr_unique_id = f"{coordinator.base_unique_id}-display_temperature_unit"
         self._unit_lock = asyncio.Lock()
 
     async def async_added_to_hass(self) -> None:
         """Query the initial setting without delaying other entities."""
         await super().async_added_to_hass()
-        task = self.coordinator.config_entry.async_create_background_task(
-            self.hass, self._async_read_initial_unit(), "read_display_temperature_unit"
+        self._start_initial_read(
+            self._async_read_initial_unit(), "read_display_temperature_unit"
         )
-        self.async_on_remove(task.cancel)
 
     async def _async_read_initial_unit(self) -> None:
         await self.coordinator.device.async_wait_for_connect_window(
@@ -101,26 +100,25 @@ class MerossDisplayTemperatureUnitSelect(MerossBLEEntity, SelectEntity):
                 raise _write_error()
 
 
-class MerossDisplayParameterSelect(MerossBLEEntity, SelectEntity):
+class MerossDisplayParameterSelect(MS120Entity, SelectEntity):
     """Configure the measurement shown on the device screen."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "display_parameter"
-    _attr_options = [parameter.name.lower() for parameter in DisplayParameter]
 
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         """Initialize the selector with no confirmed setting."""
         super().__init__(coordinator)
+        self._attr_options = [parameter.name.lower() for parameter in DisplayParameter]
         self._attr_unique_id = f"{coordinator.base_unique_id}-display_parameter"
         self._parameter_lock = asyncio.Lock()
 
     async def async_added_to_hass(self) -> None:
         """Query the initial setting without delaying other entities."""
         await super().async_added_to_hass()
-        task = self.coordinator.config_entry.async_create_background_task(
-            self.hass, self._async_read_initial_parameter(), "read_display_parameter"
+        self._start_initial_read(
+            self._async_read_initial_parameter(), "read_display_parameter"
         )
-        self.async_on_remove(task.cancel)
 
     async def _async_read_initial_parameter(self) -> None:
         await self.coordinator.device.async_wait_for_connect_window(
@@ -158,26 +156,23 @@ class MerossDisplayParameterSelect(MerossBLEEntity, SelectEntity):
                 raise _parameter_write_error()
 
 
-class MerossMuteDurationSelect(MerossBLEEntity, SelectEntity):
+class MerossMuteDurationSelect(MS120Entity, SelectEntity):
     """Set the duration used by the firmware when a mute action arrives."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "mute_duration"
-    _attr_options = [duration.name.lower() for duration in AlarmMuteDuration]
     _attr_icon = "mdi:timer-outline"
 
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         super().__init__(coordinator)
+        self._attr_options = [duration.name.lower() for duration in AlarmMuteDuration]
         self._attr_unique_id = f"{coordinator.base_unique_id}-mute-duration"
         self._lock = asyncio.Lock()
 
     async def async_added_to_hass(self) -> None:
         """Start the read without blocking other entities."""
         await super().async_added_to_hass()
-        task = self.coordinator.config_entry.async_create_background_task(
-            self.hass, self._async_read_initial_duration(), "read_mute_duration"
-        )
-        self.async_on_remove(task.cancel)
+        self._start_initial_read(self._async_read_initial_duration(), "read_mute_duration")
 
     async def _async_read_initial_duration(self) -> None:
         await self.coordinator.device.async_wait_for_connect_window(
@@ -217,26 +212,23 @@ class MerossMuteDurationSelect(MerossBLEEntity, SelectEntity):
             self.async_write_ha_state()
 
 
-class MerossBuzzerSoundSelect(MerossBLEEntity, SelectEntity):
+class MerossBuzzerSoundSelect(MS120Entity, SelectEntity):
     """Configure the MS120 alarm sound."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "buzzer_sound"
-    _attr_options = [sound.name.lower() for sound in BuzzerSound]
 
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         """Initialize the alarm sound selector."""
         super().__init__(coordinator)
+        self._attr_options = [sound.name.lower() for sound in BuzzerSound]
         self._attr_unique_id = f"{coordinator.base_unique_id}-buzzer_sound"
         self._buzzer_lock = asyncio.Lock()
 
     async def async_added_to_hass(self) -> None:
         """Query the initial alarm sound without delaying other entities."""
         await super().async_added_to_hass()
-        task = self.coordinator.config_entry.async_create_background_task(
-            self.hass, self._async_read_initial_sound(), "read_buzzer_sound"
-        )
-        self.async_on_remove(task.cancel)
+        self._start_initial_read(self._async_read_initial_sound(), "read_buzzer_sound")
 
     async def _async_read_initial_sound(self) -> None:
         await self.coordinator.device.async_wait_for_connect_window(

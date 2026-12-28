@@ -7,7 +7,7 @@ import contextlib
 import logging
 import time
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.active_update_coordinator import (
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-type MerossBLEConfigEntry = ConfigEntry[MerossBLEDataUpdateCoordinator]
+type MerossBLEConfigEntry = ConfigEntry[MerossBLEDataUpdateCoordinator[MerossBLEDevice]]
 
 # While unavailable, dump HA bluetooth-manager cache this often.
 # Callbacks may never fire; the cache still shows last_seen.
@@ -97,7 +97,9 @@ def _meross_service_data_hex(service_info: bluetooth.BluetoothServiceInfoBleak) 
     return bytes(first).hex() if first is not None else ""
 
 
-class MerossBLEDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None]):
+class MerossBLEDataUpdateCoordinator[DeviceT: MerossBLEDevice](
+    ActiveBluetoothDataUpdateCoordinator[None]
+):
     """Subscribe to one device's advertisements."""
 
     def __init__(
@@ -105,7 +107,7 @@ class MerossBLEDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         hass: HomeAssistant,
         logger: logging.Logger,
         ble_device: BLEDevice,
-        device: MerossBLEDevice,
+        device: DeviceT,
         base_unique_id: str,
         device_name: str,
         connectable: bool,
@@ -122,7 +124,7 @@ class MerossBLEDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
             connectable=connectable,
         )
         self.ble_device = ble_device
-        self.device = device
+        self.device: Final = device
         self.device_name = device_name
         self.base_unique_id = base_unique_id
         self.model = model

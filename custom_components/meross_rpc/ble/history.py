@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-import logging
 from statistics import fmean
 from typing import TYPE_CHECKING
 
@@ -28,6 +28,7 @@ from .protocol import HistorySample
 
 if TYPE_CHECKING:
     from .coordinator import MerossBLEDataUpdateCoordinator
+    from .devices.ms120 import MS120Device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -210,6 +211,9 @@ async def async_sync_ms120_history(
     """
     if coordinator.model is not MerossModel.MS120:
         return
+
+    if TYPE_CHECKING:
+        assert isinstance(coordinator.device, MS120Device)
 
     entry = coordinator.config_entry
     platform_domain = entry.domain

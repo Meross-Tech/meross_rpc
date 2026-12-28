@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from abc import abstractmethod
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
@@ -22,7 +23,7 @@ from .ble.const import (
 )
 from .ble.coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .ble.device import MerossBLEError
-from .ble.entity import MerossBLEEntity
+from .ble.entity import MS120Entity
 
 PARALLEL_UPDATES = 0
 
@@ -42,11 +43,13 @@ async def async_setup_entry(
     )
 
 
-class MerossCalibrationNumber(MerossBLEEntity, NumberEntity):
+class MerossCalibrationNumber(MS120Entity, NumberEntity):
     """Base class for a device calibration offset."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_mode = NumberMode.BOX
+    _kind: str
+    _precision: int
 
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         """Initialize the calibration number."""
@@ -56,10 +59,17 @@ class MerossCalibrationNumber(MerossBLEEntity, NumberEntity):
     async def async_added_to_hass(self) -> None:
         """Query the initial calibration without delaying other entities."""
         await super().async_added_to_hass()
-        task = self.coordinator.config_entry.async_create_background_task(
-            self.hass, self._async_read_initial_value(), f"read_{self._kind}_calibration"
+        self._start_initial_read(
+            self._async_read_initial_value(), f"read_{self._kind}_calibration"
         )
-        self.async_on_remove(task.cancel)
+
+    @abstractmethod
+    async def _read_value(self) -> float:
+        """Read this calibration offset from the MS120."""
+
+    @abstractmethod
+    async def _write_value(self, value: float) -> float:
+        """Write the offset and return the device's reported value."""
 
     async def _async_read_initial_value(self) -> None:
         await self.coordinator.device.async_wait_for_connect_window(

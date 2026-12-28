@@ -21,7 +21,7 @@ from .const import (
     MerossModel,
 )
 from .coordinator import MerossBLEDataUpdateCoordinator
-from .device import create_device
+from .device import DEVICE_CLASS_BY_MODEL, create_device
 
 
 def _async_ble_gatt_lock(hass: HomeAssistant) -> asyncio.Lock:
@@ -50,31 +50,9 @@ def _async_remove_legacy_ble_entities(hass: HomeAssistant, entry: ConfigEntry) -
             registry.async_remove(entity_id)
 
 
-PLATFORMS_BY_MODEL: dict[MerossModel, list[Platform]] = {
-    MerossModel.MS120: [
-        Platform.SENSOR,
-        Platform.BINARY_SENSOR,
-        Platform.BUTTON,
-        Platform.SELECT,
-        Platform.NUMBER,
-    ],
-    MerossModel.MS220: [
-        Platform.BINARY_SENSOR,
-        Platform.SENSOR,
-        Platform.EVENT,
-        Platform.BUTTON,
-    ],
-    MerossModel.MS420: [
-        Platform.BINARY_SENSOR,
-        Platform.SENSOR,
-        Platform.BUTTON,
-    ],
-    MerossModel.MS700: [
-        Platform.SENSOR,
-        Platform.BINARY_SENSOR,
-        Platform.EVENT,
-        Platform.BUTTON,
-    ],
+PLATFORMS_BY_MODEL = {
+    model: list(device_class.platforms)
+    for model, device_class in DEVICE_CLASS_BY_MODEL.items()
 }
 
 

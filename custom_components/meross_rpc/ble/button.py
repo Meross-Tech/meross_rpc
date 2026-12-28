@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN, LOGGER, MerossModel
 from .coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .device import MerossBLEError
-from .entity import MerossBLEEntity
+from .entity import MerossBLEEntity, MS120Entity
 
 PARALLEL_UPDATES = 0
 
@@ -63,7 +63,7 @@ class MerossBLEIdentifyButton(MerossBLEEntity, ButtonEntity):
             self.coordinator.async_update_listeners()
 
 
-class MerossAlarmMuteButton(MerossBLEEntity, ButtonEntity):
+class MerossAlarmMuteButton(MS120Entity, ButtonEntity):
     """Silence an alarm without changing the sound selection."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -94,7 +94,7 @@ class MerossAlarmMuteButton(MerossBLEEntity, ButtonEntity):
             ) from err
 
 
-class MerossBuzzerTestButton(MerossBLEEntity, ButtonEntity):
+class MerossBuzzerTestButton(MS120Entity, ButtonEntity):
     """Play the configured MS120 alarm sound once."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -121,7 +121,7 @@ class MerossBuzzerTestButton(MerossBLEEntity, ButtonEntity):
             ) from err
 
 
-class MerossBuzzerSaveButton(MerossBLEEntity, ButtonEntity):
+class MerossBuzzerSaveButton(MS120Entity, ButtonEntity):
     """Save the selected MS120 alarm sound."""
 
     _attr_entity_category = EntityCategory.CONFIG
