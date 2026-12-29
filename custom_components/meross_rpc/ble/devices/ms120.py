@@ -6,14 +6,11 @@ import asyncio
 import contextlib
 from collections.abc import Callable
 
-from bleak.backends.device import BLEDevice
 from homeassistant.const import Platform
 
 from ..alarms import AlarmRule, build_alarm_write, parse_alarm_rules
 from ..const import (
     ACK_SUCCESS,
-    BUZZER_TEST_MASK,
-    DEFAULT_RETRY_COUNT,
     GATT_INPROGRESS_COOLDOWN,
     GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
     GATT_NOTIFY_TIMEOUT,
@@ -66,10 +63,11 @@ from ..protocol import (
     parse_mute_duration,
 )
 from . import DEVICE_LOGGER as _LOGGER
-from .base import MerossBLEDevice, MerossBLEError
+from .base import MerossBLEError
+from .buzzer import BuzzerDevice
 
 
-class MS120Device(MerossBLEDevice):
+class MS120Device(BuzzerDevice):
     """Temperature and humidity sensor."""
 
     platforms = (
@@ -79,15 +77,6 @@ class MS120Device(MerossBLEDevice):
         Platform.SELECT,
         Platform.NUMBER,
     )
-
-    def __init__(
-        self,
-        device: BLEDevice,
-        model: MerossModel,
-        retry_count: int = DEFAULT_RETRY_COUNT,
-    ) -> None:
-        super().__init__(device, model, retry_count)
-        self._buzzer_pending_value: int | None = None
 
     def update_from_advertisement(
         self, adv: MerossAdvertisement
@@ -218,55 +207,17 @@ class MS120Device(MerossBLEDevice):
         raw = await self._request_raw(query, response_tag=TAG_BUZZER)
         return self._decode_buzzer(raw)
 
-    def set_buzzer_pending_value(self, value: int) -> None:
-        """Keep a locally selected buzzer value until the user saves it."""
-        self._buzzer_pending_value = value
-
-    async def async_save_buzzer_settings(self) -> int:
-        """Save the locally selected buzzer value to the device."""
-        value = self._buzzer_pending_value
-        if value is None:
-            value = await self.async_read_buzzer_settings()
-        expected = value & ~BUZZER_TEST_MASK
-        reported = await self.async_set_buzzer_settings(expected)
-        if reported & ~BUZZER_TEST_MASK != expected:
-            raise MerossBLEError(
-                f"Buzzer setting was not saved (expected {expected:#x}, "
-                f"got {reported:#x})"
-            )
-        self._buzzer_pending_value = expected
-        return reported
-
     async def async_set_buzzer_settings(self, value: int) -> int:
         """Set the MS120 alarm sound byte and read it back."""
-        if not 0 <= value <= 0xFF:
-            raise MerossBLEError(f"Invalid buzzer value: {value}")
-        frame = build_buzzer_write(self.subdev_type, self._next_msg_id(), value)
+        try:
+            frame = build_buzzer_write(self.subdev_type, self._next_msg_id(), value)
+        except ValueError as err:
+            raise MerossBLEError(f"Invalid MS120 buzzer value: {value}") from err
         query = build_buzzer_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
             frame, response_tag=TAG_BUZZER, readback_frame=query
         )
         return self._decode_buzzer(raw)
-
-    async def async_test_buzzer(self) -> None:
-        """Play the selected alarm sound once without saving it."""
-        saved = await self.async_read_buzzer_settings()
-        selected = self._buzzer_pending_value
-        test_value = (saved if selected is None else selected) & ~BUZZER_TEST_MASK
-        reported = await self.async_set_buzzer_settings(test_value | BUZZER_TEST_MASK)
-        if reported != saved:
-            restored = await self.async_set_buzzer_settings(saved)
-            if restored != saved:
-                raise MerossBLEError(
-                    f"Buzzer setting changed during test (expected {saved:#x}, "
-                    f"got {restored:#x})"
-                )
-        _LOGGER.debug(
-            "%s: buzzer test completed value=%#x saved=%#x",
-            self.address,
-            reported,
-            saved,
-        )
 
     def _decode_buzzer(self, raw: bytes) -> int:
         """Require a valid reported buzzer setting."""

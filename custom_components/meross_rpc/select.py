@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .ble.const import (
     BUZZER_ENABLE_MASK,
     BUZZER_SOUND_MASK,
+    BUZZER_SOUNDS_BY_MODEL,
     DOMAIN,
     LOGGER,
     AlarmMuteDuration,
@@ -44,7 +45,10 @@ async def async_setup_entry(
             MerossMuteDurationSelect(coordinator),
         ]
     elif coordinator.model is MerossModel.MS420:
-        entities = [MerossRainDripSensitivitySelect(coordinator)]
+        entities = [
+            MerossRainDripSensitivitySelect(coordinator),
+            MerossBuzzerSoundSelect(coordinator),
+        ]
     else:
         entities = []
     async_add_entities(entities)
@@ -276,8 +280,8 @@ class MerossMuteDurationSelect(MS120Entity, SelectEntity):
             self.async_write_ha_state()
 
 
-class MerossBuzzerSoundSelect(MS120Entity, SelectEntity):
-    """Configure the MS120 alarm sound."""
+class MerossBuzzerSoundSelect(MerossBLEConfigEntity, SelectEntity):
+    """Select an alarm sound for MS120 or MS420."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "buzzer_sound"
@@ -285,7 +289,11 @@ class MerossBuzzerSoundSelect(MS120Entity, SelectEntity):
     def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
         """Initialize the alarm sound selector."""
         super().__init__(coordinator)
-        self._attr_options = [sound.name.lower() for sound in BuzzerSound]
+        self._sounds = {
+            sound.name.lower(): sound
+            for sound in BUZZER_SOUNDS_BY_MODEL[coordinator.model]
+        }
+        self._attr_options = list(self._sounds)
         self._attr_unique_id = f"{coordinator.base_unique_id}-buzzer_sound"
         self._buzzer_lock = asyncio.Lock()
 
@@ -309,14 +317,14 @@ class MerossBuzzerSoundSelect(MS120Entity, SelectEntity):
         async with self._buzzer_lock:
             try:
                 value = await self.coordinator.device.async_read_buzzer_settings()
-                self._attr_current_option = _buzzer_option(value)
-                self.coordinator.device.set_buzzer_pending_value(value & ~0x40)
+                self._attr_current_option = _buzzer_option(value, self.coordinator.model)
+                self.coordinator.device.set_buzzer_pending_value(value)
             except MerossBLEError as err:
                 LOGGER.debug("Could not read the buzzer setting: %s", err)
 
     async def async_select_option(self, option: str) -> None:
         """Select an alarm sound locally until the Save button is pressed."""
-        requested = BuzzerSound[option.upper()]
+        requested = self._sounds[option]
         value = int(requested)
         if requested is not BuzzerSound.NO_SOUND:
             value |= BUZZER_ENABLE_MASK
@@ -326,11 +334,15 @@ class MerossBuzzerSoundSelect(MS120Entity, SelectEntity):
             self.async_write_ha_state()
 
 
-def _buzzer_option(value: int) -> str:
-    try:
-        return BuzzerSound(value & BUZZER_SOUND_MASK).name.lower()
-    except ValueError as err:
-        raise MerossBLEError(f"Unknown buzzer sound value: {value:#x}") from err
+def _buzzer_option(value: int, model: MerossModel) -> str:
+    if not value & BUZZER_ENABLE_MASK:
+        return BuzzerSound.NO_SOUND.name.lower()
+    sound_id = value & BUZZER_SOUND_MASK
+    if not sound_id:
+        raise MerossBLEError("Enabled buzzer has no sound ID")
+    if sound_id not in BUZZER_SOUNDS_BY_MODEL[model]:
+        raise MerossBLEError(f"Unknown {model.name} buzzer sound value: {value:#x}")
+    return BuzzerSound(sound_id).name.lower()
 
 
 def _write_error() -> HomeAssistantError:

@@ -28,9 +28,12 @@ class MS120FrontendTests(unittest.IsolatedAsyncioTestCase):
         self.add_url = self.enterContext(patch.object(frontend, "add_extra_js_url"))
 
     async def test_register_once_across_devices_and_reloads(self) -> None:
+        ms420_entry = SimpleNamespace(
+            data={"connection": "bluetooth", "model": "ms420"}
+        )
         await asyncio.gather(
             meross_rpc.async_setup_entry(self.hass, self.entry),
-            meross_rpc.async_setup_entry(self.hass, self.entry),
+            meross_rpc.async_setup_entry(self.hass, ms420_entry),
         )
         self.assertTrue(await meross_rpc.async_setup_entry(self.hass, self.entry))
         self.register.assert_awaited_once()

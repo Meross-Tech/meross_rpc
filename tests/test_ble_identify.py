@@ -232,6 +232,23 @@ class ProtocolTests(unittest.TestCase):
         )
         self.assertIsNone(P.parse_ms420_sensitivity(invalid))
 
+    def test_ms420_buzzer_wire_format_and_parser(self) -> None:
+        request = P.build_ms420_buzzer_write(C.SUBDEV_MS420, 7, 0xC6)
+        self.assertEqual(request[7:-4], bytes.fromhex("27 0002 03 c6"))
+        query = P.build_ms420_buzzer_query(C.SUBDEV_MS420, 8)
+        self.assertEqual(query[7:-4], bytes.fromhex("02 0001 27"))
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("00 0a 03 86 05 01")),
+        )
+        self.assertEqual(P.parse_ms420_buzzer(report), 0x86)
+        for value in (b"\x03", bytes.fromhex("03 82 03 81"), bytes.fromhex("03 88")):
+            invalid = P.build_meross_frame(
+                C.SUBDEV_MS420, 1, P.build_tlv(C.TAG_ALARM_CONTROL, value)
+            )
+            self.assertIsNone(P.parse_ms420_buzzer(invalid))
+
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -476,6 +493,226 @@ class MS420SensitivityDeviceTests(unittest.IsolatedAsyncioTestCase):
             )
 
 
+class BuzzerMuteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_sound_keeps_saved_id_on_both_models(self) -> None:
+        for model, subdev, response, write in (
+            (C.MerossModel.MS120, C.SUBDEV_MS120, "61 0001", "61 0001 03"),
+            (C.MerossModel.MS420, C.SUBDEV_MS420, "27 0002 03", "27 0002 03 03"),
+        ):
+            with self.subTest(model=model):
+                device = M.device.create_device(
+                    SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name=model.name),
+                    model,
+                    retry_count=1,
+                )
+                coordinator = SimpleNamespace(
+                    base_unique_id="test", device=device, model=model
+                )
+                select = M.select.MerossBuzzerSoundSelect(coordinator)
+                select.async_write_ha_state = Mock()
+                device._request_raw = AsyncMock(
+                    side_effect=[
+                        P.build_meross_frame(subdev, i, bytes.fromhex(response + value))
+                        for i, value in ((1, "83"), (3, "03"), (4, "03"), (6, "85"))
+                    ]
+                )
+                await select.async_select_option("sound_5")
+                await select.async_select_option("no_sound")
+                device._request_raw.assert_not_awaited()
+                await M.button.MerossBuzzerSaveButton(coordinator).async_press()
+                calls = device._request_raw.await_args_list
+                self.assertEqual(calls[1].args[0][7:-4], bytes.fromhex(write))
+                self.assertEqual(
+                    calls[1].kwargs["readback_frame"][7:-4], calls[0].args[0][7:-4]
+                )
+                await select.async_update()
+                self.assertEqual(select._attr_current_option, "no_sound")
+                await select.async_select_option("sound_5")
+                await M.button.MerossBuzzerSaveButton(coordinator).async_press()
+                self.assertEqual(calls[3].args[0][7:-4], bytes.fromhex(response + "85"))
+
+
+class MS420BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = M.device.create_device(
+            SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS420"),
+            C.MerossModel.MS420,
+            retry_count=1,
+        )
+
+    async def test_read_sound(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 85")),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.assertEqual(await self.device.async_read_buzzer_settings(), 0x85)
+
+    async def test_unsupported_sound_is_not_sent(self) -> None:
+        self.device._request_raw = AsyncMock()
+        for value in (0x88, 0xC8):
+            with self.subTest(value=value), self.assertRaises(M.device.MerossBLEError):
+                await self.device.async_set_buzzer_settings(value)
+        self.device._request_raw.assert_not_awaited()
+
+    async def test_sound_seven_preview_save_and_disable(self) -> None:
+        coordinator = SimpleNamespace(
+            base_unique_id="test", device=self.device, model=C.MerossModel.MS420
+        )
+        select = M.select.MerossBuzzerSoundSelect(coordinator)
+        select.async_write_ha_state = Mock()
+        self.device._request_raw = AsyncMock(
+            side_effect=[
+                P.build_meross_frame(
+                    C.SUBDEV_MS420,
+                    msg_id,
+                    P.build_tlv(C.TAG_ALARM_CONTROL, bytes([3, value])),
+                )
+                for msg_id, value in (
+                    (1, 0x83),
+                    (3, 0x83),
+                    (5, 0x87),
+                    (6, 0x87),
+                    (7, 0x87),
+                    (9, 0x07),
+                    (10, 0x07),
+                )
+            ]
+        )
+        await select.async_select_option("sound_7")
+        await self.device.async_test_buzzer()
+        await self.device.async_save_buzzer_settings()
+        await select.async_update()
+        self.assertEqual(select._attr_current_option, "sound_7")
+        await select.async_select_option("no_sound")
+        await self.device.async_save_buzzer_settings()
+        await select.async_update()
+        self.assertEqual(select._attr_current_option, "no_sound")
+        writes = [
+            call.args[0][7:-4]
+            for call in self.device._request_raw.await_args_list
+            if "readback_frame" in call.kwargs
+        ]
+        self.assertEqual(
+            writes,
+            [
+                bytes.fromhex("27 0002 03 c7"),
+                bytes.fromhex("27 0002 03 87"),
+                bytes.fromhex("27 0002 03 07"),
+            ],
+        )
+
+    async def test_no_sound_read_failure_does_not_write(self) -> None:
+        self.device.set_buzzer_pending_value(0)
+        self.device._request_raw = AsyncMock(return_value=b"")
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_save_buzzer_settings()
+        self.device._request_raw.assert_awaited_once()
+        self.assertEqual(
+            self.device._request_raw.await_args.args[0][7:-4],
+            bytes.fromhex("02 0001 27"),
+        )
+
+    async def test_missing_enabled_sound_id_does_not_write_zero(self) -> None:
+        self.device.set_buzzer_pending_value(0)
+        self.device.async_read_buzzer_settings = AsyncMock(return_value=0x80)
+        self.device.async_set_buzzer_settings = AsyncMock()
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_save_buzzer_settings()
+        self.device.async_set_buzzer_settings.assert_not_awaited()
+
+    async def test_no_sound_preserves_disabled_id_without_writing(self) -> None:
+        self.device.set_buzzer_pending_value(0)
+        self.device.async_read_buzzer_settings = AsyncMock(return_value=0x06)
+        self.device.async_set_buzzer_settings = AsyncMock()
+        self.assertEqual(await self.device.async_save_buzzer_settings(), 0x06)
+        self.device.async_set_buzzer_settings.assert_not_awaited()
+
+    async def test_no_sound_rejects_lost_id_or_enabled_readback(self) -> None:
+        self.device.set_buzzer_pending_value(0)
+        self.device.async_read_buzzer_settings = AsyncMock(return_value=0xC3)
+        for reported in (0x00, 0x83):
+            with self.subTest(reported=reported):
+                self.device.async_set_buzzer_settings = AsyncMock(return_value=reported)
+                with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
+                    await self.device.async_save_buzzer_settings()
+                self.device.async_set_buzzer_settings.assert_awaited_once_with(0x03)
+
+    async def test_preview_restores_disabled_sound(self) -> None:
+        self.device.set_buzzer_pending_value(0x85)
+        self.device.async_read_buzzer_settings = AsyncMock(return_value=0x03)
+        self.device.async_set_buzzer_settings = AsyncMock(side_effect=[0xC5, 0x03])
+        await self.device.async_test_buzzer()
+        self.assertEqual(
+            [
+                call.args[0]
+                for call in self.device.async_set_buzzer_settings.await_args_list
+            ],
+            [0xC5, 0x03],
+        )
+
+    async def test_save_selected_sound(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 86")),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.device.set_buzzer_pending_value(0x86)
+        self.assertEqual(await self.device.async_save_buzzer_settings(), 0x86)
+        self.device._request_raw.assert_awaited_once_with(
+            P.build_ms420_buzzer_write(C.SUBDEV_MS420, 1, 0x86),
+            response_tag=C.TAG_ALARM_CONTROL,
+            readback_frame=P.build_ms420_buzzer_query(C.SUBDEV_MS420, 2),
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+
+    async def test_test_sound_restores_saved_value(self) -> None:
+        saved = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 81")),
+        )
+        tested = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 c2")),
+        )
+        restored = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            4,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 81")),
+        )
+        self.device._request_raw = AsyncMock(side_effect=[saved, tested, restored])
+        self.device.set_buzzer_pending_value(0x82)
+        await self.device.async_test_buzzer()
+        written = [
+            call.args[0]
+            for call in self.device._request_raw.await_args_list
+        ]
+        self.assertEqual(
+            [frame[7:-4] for frame in written],
+            [
+                bytes.fromhex("02 0001 27"),
+                bytes.fromhex("27 0002 03 c2"),
+                bytes.fromhex("27 0002 03 81"),
+            ],
+        )
+
+    async def test_rejects_mismatched_sound_readback(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("03 81")),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.device.set_buzzer_pending_value(0x86)
+        with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
+            await self.device.async_save_buzzer_settings()
+
+
 class CalibrationProtocolTests(unittest.TestCase):
     def test_calibration_wire_encoding_and_decoding(self) -> None:
         temperature = P.build_calibration_write(
@@ -716,7 +953,13 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                 self.coordinator.model = model
                 entities = []
                 await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
-                expected_count = 4 if model is C.MerossModel.MS120 else 1
+                expected_count = (
+                    4
+                    if model is C.MerossModel.MS120
+                    else 3
+                    if model is C.MerossModel.MS420
+                    else 1
+                )
                 self.assertEqual(len(entities), expected_count)
                 self.assertEqual(entities[0]._attr_unique_id, "aabbccddeeff-identify")
 
@@ -920,6 +1163,15 @@ class BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._async_establish_connection = AsyncMock(return_value=client)
         return client
 
+    async def test_ms120_rejects_sound_seven(self) -> None:
+        self.device._request_raw = AsyncMock()
+        for value in (0x07, 0x87, 0xC7):
+            with self.subTest(value=value), self.assertRaises(M.device.MerossBLEError):
+                await self.device.async_set_buzzer_settings(value)
+        self.device._request_raw.assert_not_awaited()
+        report = P.build_meross_frame(C.SUBDEV_MS120, 1, bytes.fromhex("61 0001 87"))
+        self.assertIsNone(P.parse_buzzer(report))
+
     async def test_read_and_write_buzzer_settings(self) -> None:
         client = self.mock_gatt(
             {
@@ -959,7 +1211,9 @@ class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
             async_set_display_temperature_unit=AsyncMock(),
         )
         self.coordinator = SimpleNamespace(
-            base_unique_id="aabbccddeeff", device=self.device
+            base_unique_id="aabbccddeeff",
+            device=self.device,
+            model=C.MerossModel.MS120,
         )
         self.select = M.select.MerossDisplayTemperatureUnitSelect(self.coordinator)
         self.select.async_write_ha_state = Mock()
@@ -1137,7 +1391,9 @@ class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
             set_buzzer_pending_value=Mock(),
         )
         self.coordinator = SimpleNamespace(
-            base_unique_id="aabbccddeeff", device=self.device
+            base_unique_id="aabbccddeeff",
+            device=self.device,
+            model=C.MerossModel.MS120,
         )
         self.select = M.select.MerossBuzzerSoundSelect(self.coordinator)
         self.select.async_write_ha_state = Mock()
@@ -1148,6 +1404,19 @@ class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
         await self.select._async_read_initial_sound()
         self.device.async_wait_for_connect_window.assert_awaited_once()
         self.assertEqual(self.select._attr_current_option, "sound_2")
+
+    async def test_disabled_buzzer_displays_no_sound(self) -> None:
+        for value in (0x00, 0x01, 0x03, 0x06, 0x43):
+            with self.subTest(value=value):
+                self.device.async_read_buzzer_settings.return_value = value
+                await self.select.async_update()
+                self.assertEqual(self.select._attr_current_option, "no_sound")
+
+    async def test_enabled_buzzer_without_sound_id_is_not_no_sound(self) -> None:
+        self.device.async_read_buzzer_settings.return_value = 0x80
+        await self.select.async_update()
+        self.assertIsNone(self.select._attr_current_option)
+        self.device.set_buzzer_pending_value.assert_not_called()
 
     async def test_selection_during_startup_is_not_overwritten(self) -> None:
         async def select_while_waiting(*, reason: str) -> None:
@@ -1169,6 +1438,23 @@ class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
         self.device.set_buzzer_pending_value.assert_called_once_with(0x00)
         self.device.async_set_buzzer_settings.assert_not_awaited()
         self.assertEqual(self.select._attr_current_option, "no_sound")
+
+    async def test_sound_options_by_model(self) -> None:
+        for model, count in ((C.MerossModel.MS120, 6), (C.MerossModel.MS420, 7)):
+            with self.subTest(model=model):
+                self.coordinator.model = model
+                select = M.select.MerossBuzzerSoundSelect(self.coordinator)
+                select.async_write_ha_state = Mock()
+                expected = ["no_sound", *(f"sound_{i}" for i in range(1, count + 1))]
+                self.assertEqual(select._attr_options, expected)
+                await select.async_select_option(f"sound_{count}")
+                self.device.set_buzzer_pending_value.assert_called_with(0x80 | count)
+
+    async def test_test_button_calls_device_test_action(self) -> None:
+        self.device.async_test_buzzer = AsyncMock()
+        button = M.button.MerossBuzzerTestButton(self.coordinator)
+        await button.async_press()
+        self.device.async_test_buzzer.assert_awaited_once_with()
 
     async def test_save_button_writes_selected_sound(self) -> None:
         self.device.async_save_buzzer_settings = AsyncMock()

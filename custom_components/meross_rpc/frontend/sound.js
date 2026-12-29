@@ -37,17 +37,17 @@ function openSound(root, card, ids) {
     try {
       const { hass } = card;
       if ([ids.select, ids[action]].some((id) => !hass.states[id] || hass.states[id].state === "unavailable")) {
-        throw new Error("MS120 unavailable");
+        throw new Error("Device unavailable");
       }
       // The selector stages the choice in HA. Only the Save button persists it.
       await hass.callService("select", "select_option", { entity_id: ids.select, option });
       await hass.callService("button", "press", { entity_id: ids[action] });
       status.textContent = preview ? "Test complete. Device setting unchanged." : "Sound saved.";
     } catch (err) {
-      console.warn("Meross MS120 sound setting", err);
+      console.warn("Meross sound setting", err);
       status.className = "error";
-      status.textContent = preview ? "Could not test the sound. Wake the MS120 and try again." :
-        "Could not confirm the saved sound. Wake the MS120 and try again.";
+      status.textContent = preview ? "Could not test the sound. Wake the device and try again." :
+        "Could not confirm the saved sound. Wake the device and try again.";
     } finally {
       update();
     }

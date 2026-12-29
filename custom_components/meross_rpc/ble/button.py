@@ -29,6 +29,10 @@ async def async_setup_entry(
             [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
         )
         entities.append(MerossAlarmMuteButton(coordinator))
+    elif coordinator.model is MerossModel.MS420:
+        entities.extend(
+            [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
+        )
     async_add_entities(entities)
 
 
@@ -94,8 +98,8 @@ class MerossAlarmMuteButton(MS120Entity, ButtonEntity):
             ) from err
 
 
-class MerossBuzzerTestButton(MS120Entity, ButtonEntity):
-    """Play the configured MS120 alarm sound once."""
+class MerossBuzzerTestButton(MerossBLEEntity, ButtonEntity):
+    """Play the selected alarm sound once."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "test_buzzer"
@@ -114,15 +118,15 @@ class MerossBuzzerTestButton(MS120Entity, ButtonEntity):
                 "%s: Buzzer test failed: %s", self.coordinator.base_unique_id, err
             )
             raise HomeAssistantError(
-                "Could not test the device alarm sound. Wake the device with its "
+                "Could not test the device sound. Wake the device with its "
                 "physical button and try again.",
                 translation_domain=DOMAIN,
                 translation_key="buzzer_test_failed",
             ) from err
 
 
-class MerossBuzzerSaveButton(MS120Entity, ButtonEntity):
-    """Save the selected MS120 alarm sound."""
+class MerossBuzzerSaveButton(MerossBLEEntity, ButtonEntity):
+    """Save the selected alarm sound."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "save_buzzer"
@@ -141,7 +145,7 @@ class MerossBuzzerSaveButton(MS120Entity, ButtonEntity):
                 "%s: Buzzer save failed: %s", self.coordinator.base_unique_id, err
             )
             raise HomeAssistantError(
-                "Could not save the device alarm sound. Wake the device with its "
+                "Could not save the device sound. Wake the device with its "
                 "physical button and try again.",
                 translation_domain=DOMAIN,
                 translation_key="buzzer_save_failed",

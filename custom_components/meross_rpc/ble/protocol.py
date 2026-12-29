@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 
 from .const import (
     ACK_SUCCESS,
+    BUZZER_SOUND_MASK,
+    BUZZER_SOUNDS_BY_MODEL,
     FRAME_HEAD,
     FRAME_TAIL,
     HISTORY_RECORD_LEN,
@@ -31,6 +33,7 @@ from .const import (
     AlarmMuteDuration,
     DisplayParameter,
     DisplayTemperatureUnit,
+    MerossModel,
     MS420Sensitivity,
 )
 
@@ -141,6 +144,10 @@ def parse_mute_duration(payload: bytes) -> AlarmMuteDuration | None:
     return AlarmMuteDuration(minutes) if minutes in AlarmMuteDuration else None
 
 
+def _valid_buzzer_sound(value: int, model: MerossModel) -> bool:
+    return (value & BUZZER_SOUND_MASK) in BUZZER_SOUNDS_BY_MODEL[model]
+
+
 def build_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
     """Query the MS120 alarm sound setting."""
     return build_meross_frame(
@@ -150,6 +157,8 @@ def build_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
 
 def build_buzzer_write(subdev_type: int, msg_id: int, value: int) -> bytes:
     """Set the MS120 alarm sound byte."""
+    if not _valid_buzzer_sound(value, MerossModel.MS120):
+        raise ValueError(f"Invalid MS120 buzzer value: {value:#x}")
     return build_meross_frame(
         subdev_type, msg_id, build_tlv(TAG_BUZZER, bytes([value]))
     )
@@ -248,6 +257,8 @@ def parse_buzzer(payload: bytes) -> int | None:
     """Decode the one-byte MS120 alarm sound setting."""
     for tag, value in iter_tlvs(payload):
         if tag == TAG_BUZZER and len(value) == 1:
+            if not _valid_buzzer_sound(value[0], MerossModel.MS120):
+                return None
             return value[0]
     return None
 
@@ -281,6 +292,42 @@ def parse_ms420_sensitivity(payload: bytes) -> MS420Sensitivity | None:
             except ValueError:
                 return None
     return None
+
+
+def build_ms420_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the MS420 alarm sound setting."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_ALARM_CONTROL]))
+    )
+
+
+def build_ms420_buzzer_write(subdev_type: int, msg_id: int, value: int) -> bytes:
+    """Set MS420 alarm sound function 3."""
+    if not _valid_buzzer_sound(value, MerossModel.MS420):
+        raise ValueError(f"Invalid MS420 buzzer value: {value:#x}")
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(TAG_ALARM_CONTROL, bytes([0x03, value])),
+    )
+
+
+def parse_ms420_buzzer(payload: bytes) -> int | None:
+    """Decode the MS420 alarm sound byte from a 0x27 function/value list."""
+    found: int | None = None
+    for tag, data in iter_tlvs(payload):
+        if tag != TAG_ALARM_CONTROL or len(data) % 2:
+            continue
+        for function, value in zip(data[::2], data[1::2], strict=True):
+            if function == 0x03:
+                if found is not None:
+                    return None
+                found = value
+    if found is None:
+        return None
+    if not _valid_buzzer_sound(found, MerossModel.MS420):
+        return None
+    return found
 
 
 def parse_display_parameter(payload: bytes) -> DisplayParameter | None:

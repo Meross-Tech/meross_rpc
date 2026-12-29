@@ -38,7 +38,9 @@ function onRoute() {
   const page = devicePage();
   const hass = page?.hass;
   const device = hass?.devices?.[id];
-  if (device && hass.user && (!hass.user.is_admin || !/^(Meross )?MS120$/i.test(device.model))) return;
+  const isMs120 = /^(Meross )?MS120$/i.test(device?.model ?? "");
+  const isMs420 = /^(Meross )?MS420$/i.test(device?.model ?? "");
+  if (device && hass.user && (!hass.user.is_admin || (!isMs120 && !isMs420))) return;
   // The router and device cards are lazy-loaded.
   if (!device || !hass.user || page.deviceId !== id) {
     timer = setTimeout(onRoute, 500);
@@ -52,20 +54,23 @@ function onRoute() {
     mounted = document.createElement(shortcut);
     mounted.deviceId = id;
     const root = mounted.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${styles}</style><button class="entry" type="button" aria-haspopup="dialog">
-      <ha-icon icon="mdi:bell-outline"></ha-icon>Alarm conditions<span aria-hidden="true">›</span>
-    </button>`;
-    root.querySelector("button").onclick = () => openAlarms(root, card, entry.config_entry_id);
+    root.innerHTML = `<style>${styles}</style>`;
+    if (isMs120) {
+      root.innerHTML += `<button class="entry" type="button" aria-haspopup="dialog">
+        <ha-icon icon="mdi:bell-outline"></ha-icon>Alarm conditions<span aria-hidden="true">›</span>
+      </button>`;
+      root.querySelector("button").onclick = () => openAlarms(root, card, entry.config_entry_id);
+    }
     // The card renders its header above the default slot.
     const hint = document.createElement("meross-ms120-wake-hint");
     hint.setAttribute("role", "note");
     hint.attachShadow({ mode: "open" }).innerHTML = `<style>${wakeHintStyles}</style>
       <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
-      <span>Before changing settings, press the button on your MS120 to wake it up.</span>`;
+      <span>Before changing settings, press the button on your ${isMs120 ? "MS120" : "MS420"} to wake it up.</span>`;
     container.prepend(hint);
     mounted.wakeHint = hint;
     container.append(mounted);
-    mounted.restoreMute = watchMuteButton(card, entry);
+    if (isMs120) mounted.restoreMute = watchMuteButton(card, entry);
     mounted.restoreSound = groupSoundControls(root, card, entry);
     layout.observe(page.shadowRoot, { childList: true, subtree: true });
     return;

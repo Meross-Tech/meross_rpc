@@ -49,7 +49,7 @@ PLATFORMS: Final = [
 
 @singleton(f"{DOMAIN}_ms120_frontend")
 async def _async_register_ms120_frontend(hass: HomeAssistant) -> None:
-    """Serve the frontend modules and load only the MS120 entry point."""
+    """Serve the shared MS120 and MS420 device settings frontend."""
     url = f"/{DOMAIN}/frontend"
     path = Path(__file__).with_name("frontend")
     await hass.http.async_register_static_paths(
@@ -64,7 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         loaded = await async_setup_bluetooth_entry(hass, entry)
         if (
             loaded
-            and entry.data[CONF_MODEL] == MerossModel.MS120
+            and entry.data[CONF_MODEL] in (MerossModel.MS120, MerossModel.MS420)
             and "frontend" in hass.config.components
         ):
             try:

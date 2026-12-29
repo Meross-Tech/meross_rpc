@@ -142,7 +142,7 @@ class MS420Sensitivity(IntEnum):
 
 
 class BuzzerSound(IntEnum):
-    """MS120 alarm sound selection."""
+    """Alarm sound selection shared by MS120 and MS420."""
 
     NO_SOUND = 0
     SOUND_1 = 1
@@ -151,6 +151,7 @@ class BuzzerSound(IntEnum):
     SOUND_4 = 4
     SOUND_5 = 5
     SOUND_6 = 6
+    SOUND_7 = 7
 
 
 BUZZER_SOUND_MASK = 0x3F
@@ -173,6 +174,16 @@ class MerossModel(StrEnum):
     MS120 = "ms120"
     MS420 = "ms420"
     MS700 = "ms700"
+
+
+BUZZER_SOUNDS_BY_MODEL = {
+    MerossModel.MS120: tuple(
+        sound for sound in BuzzerSound if sound <= BuzzerSound.SOUND_6
+    ),
+    MerossModel.MS420: tuple(
+        sound for sound in BuzzerSound if sound <= BuzzerSound.SOUND_7
+    ),
+}
 
 
 # Need GATT for control / identify

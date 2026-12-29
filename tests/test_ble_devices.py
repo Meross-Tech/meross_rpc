@@ -98,6 +98,9 @@ class DeviceModelTests(unittest.IsolatedAsyncioTestCase):
                     "rain_detected",
                     "freeze_alarm",
                     "rain-drip-sensitivity",
+                    "buzzer_sound",
+                    "test-buzzer",
+                    "save-buzzer",
                 },
             ),
             (

@@ -5,20 +5,25 @@ from homeassistant.const import Platform
 from ..const import (
     ACK_SUCCESS,
     GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+    TAG_ALARM_CONTROL,
     TAG_MS420_SENSITIVITY,
     MS420Sensitivity,
 )
 from ..protocol import (
+    build_ms420_buzzer_query,
+    build_ms420_buzzer_write,
     build_ms420_sensitivity_query,
     build_ms420_sensitivity_write,
     parse_ack_code,
+    parse_ms420_buzzer,
     parse_ms420_sensitivity,
 )
 from . import DEVICE_LOGGER as _LOGGER
-from .base import MerossBLEDevice, MerossBLEError
+from .base import MerossBLEError
+from .buzzer import BuzzerDevice
 
 
-class MS420Device(MerossBLEDevice):
+class MS420Device(BuzzerDevice):
     """Water leak sensor."""
 
     platforms = (
@@ -86,3 +91,45 @@ class MS420Device(MerossBLEDevice):
             sensitivity.name,
         )
         return sensitivity
+
+    async def async_read_buzzer_settings(self) -> int:
+        """Read the MS420 alarm sound byte."""
+        _LOGGER.debug("%s: Read MS420 buzzer settings", self.address)
+        query = build_ms420_buzzer_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_ALARM_CONTROL,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+        return self._decode_buzzer(raw)
+
+    async def async_set_buzzer_settings(self, value: int) -> int:
+        """Write and read back the MS420 alarm sound byte."""
+        try:
+            frame = build_ms420_buzzer_write(self.subdev_type, self._next_msg_id(), value)
+        except ValueError as err:
+            raise MerossBLEError(f"Invalid MS420 buzzer value: {value}") from err
+        query = build_ms420_buzzer_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            frame,
+            response_tag=TAG_ALARM_CONTROL,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+        return self._decode_buzzer(raw)
+
+    def _decode_buzzer(self, raw: bytes) -> int:
+        """Require a valid MS420 function 3 response."""
+        ack = parse_ack_code(raw)
+        value = parse_ms420_buzzer(raw)
+        if ack not in (None, ACK_SUCCESS) or value is None:
+            raise MerossBLEError(
+                f"MS420 buzzer setting was not confirmed (ACK={ack}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        _LOGGER.debug(
+            "%s: MS420 buzzer setting confirmed value=%#x", self.address, value
+        )
+        return value
