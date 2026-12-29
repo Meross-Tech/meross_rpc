@@ -19,10 +19,12 @@ from .ble.const import (
     BuzzerSound,
     DisplayParameter,
     DisplayTemperatureUnit,
+    MerossModel,
+    MS420Sensitivity,
 )
 from .ble.coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .ble.device import MerossBLEError
-from .ble.entity import MS120Entity
+from .ble.entity import MerossBLEConfigEntity, MS120Entity
 
 PARALLEL_UPDATES = 0
 
@@ -32,16 +34,78 @@ async def async_setup_entry(
     entry: MerossBLEConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the MS120 configuration selectors."""
+    """Set up model-specific configuration selectors."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [
+    if coordinator.model is MerossModel.MS120:
+        entities = [
             MerossDisplayTemperatureUnitSelect(coordinator),
             MerossDisplayParameterSelect(coordinator),
             MerossBuzzerSoundSelect(coordinator),
             MerossMuteDurationSelect(coordinator),
         ]
-    )
+    elif coordinator.model is MerossModel.MS420:
+        entities = [MerossRainDripSensitivitySelect(coordinator)]
+    else:
+        entities = []
+    async_add_entities(entities)
+
+
+class MerossRainDripSensitivitySelect(MerossBLEConfigEntity, SelectEntity):
+    """Configure the MS420 rain and drip sensitivity."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "rain_drip_sensitivity"
+
+    def __init__(self, coordinator: MerossBLEDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_options = [
+            sensitivity.name.lower() for sensitivity in MS420Sensitivity
+        ]
+        self._attr_unique_id = f"{coordinator.base_unique_id}-rain-drip-sensitivity"
+        self._sensitivity_lock = asyncio.Lock()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._start_initial_read(
+            self._async_read_initial_sensitivity(), "read_rain_drip_sensitivity"
+        )
+
+    async def _async_read_initial_sensitivity(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read MS420 rain/drip sensitivity"
+        )
+        await self.async_update()
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        async with self._sensitivity_lock:
+            try:
+                sensitivity = (
+                    await self.coordinator.device.async_read_rain_drip_sensitivity()
+                )
+            except MerossBLEError as err:
+                LOGGER.debug("Could not read MS420 rain/drip sensitivity: %s", err)
+            else:
+                self._attr_current_option = sensitivity.name.lower()
+
+    async def async_select_option(self, option: str) -> None:
+        requested = MS420Sensitivity[option.upper()]
+        async with self._sensitivity_lock:
+            try:
+                sensitivity = (
+                    await self.coordinator.device.async_set_rain_drip_sensitivity(
+                        requested
+                    )
+                )
+            except MerossBLEError as err:
+                LOGGER.warning("Could not set MS420 rain/drip sensitivity: %s", err)
+                self._attr_current_option = None
+                self.async_write_ha_state()
+                raise _sensitivity_write_error() from err
+            self._attr_current_option = sensitivity.name.lower()
+            self.async_write_ha_state()
+            if sensitivity is not requested:
+                raise _sensitivity_write_error()
 
 
 class MerossDisplayTemperatureUnitSelect(MS120Entity, SelectEntity):
@@ -293,4 +357,13 @@ def _buzzer_write_error() -> HomeAssistantError:
         "button and try again.",
         translation_domain=DOMAIN,
         translation_key="buzzer_sound_failed",
+    )
+
+
+def _sensitivity_write_error() -> HomeAssistantError:
+    return HomeAssistantError(
+        "Could not confirm the MS420 rain/drip sensitivity. Wake the device "
+        "with its physical button and try again.",
+        translation_domain=DOMAIN,
+        translation_key="rain_drip_sensitivity_failed",
     )

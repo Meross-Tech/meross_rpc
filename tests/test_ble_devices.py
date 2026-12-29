@@ -92,7 +92,13 @@ class DeviceModelTests(unittest.IsolatedAsyncioTestCase):
             (MerossModel.MS220, COMMON | {"opening", "button", "doorbell"}),
             (
                 MerossModel.MS420,
-                COMMON | {"water_leak", "rain_detected", "freeze_alarm"},
+                COMMON
+                | {
+                    "water_leak",
+                    "rain_detected",
+                    "freeze_alarm",
+                    "rain-drip-sensitivity",
+                },
             ),
             (
                 MerossModel.MS700,

@@ -339,6 +339,14 @@
           "sound_5": "Sound 5",
           "sound_6": "Sound 6"
         }
+      },
+      "rain_drip_sensitivity": {
+        "name": "Rain / Drip sensitivity",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
       }
     },
     "number": {

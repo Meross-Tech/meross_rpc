@@ -339,6 +339,14 @@
           "sound_5": "Sound 5",
           "sound_6": "Sound 6"
         }
+      },
+      "rain_drip_sensitivity": {
+        "name": "Rain / Drip sensitivity",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
       }
     },
     "number": {
@@ -374,6 +382,9 @@
     },
     "display_temperature_unit_failed": {
       "message": "Could not confirm the device screen temperature unit. Wake the device with its physical button and try again."
+    },
+    "rain_drip_sensitivity_failed": {
+      "message": "Could not confirm the MS420 rain/drip sensitivity. Wake the device with its physical button and try again."
     },
     "identify_failed": {
       "message": "Could not confirm Identify. Press the device's physical button to wake it, then click Identify again. If it still fails, check the Bluetooth connection."

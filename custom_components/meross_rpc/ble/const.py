@@ -88,6 +88,7 @@ TAG_HUMI_HISTORY_COUNT = 0x48
 TAG_HUMI_HISTORY_DATA = 0x49
 TAG_DISPLAY_TEMPERATURE_UNIT = 0x60
 TAG_BUZZER = 0x61
+TAG_MS420_SENSITIVITY = 0x3D
 TAG_PRIVATE_SETTINGS = 0xF6
 TAG_SUB_PROTOCOL = 0xF7
 SUBTAG_TEMPERATURE_CALIBRATION = 0x0010
@@ -130,6 +131,14 @@ class DisplayParameter(IntEnum):
     ABSOLUTE_HUMIDITY = 2
     DEW_POINT = 3
     VPD = 4
+
+
+class MS420Sensitivity(IntEnum):
+    """MS420 rain and drip detection sensitivity."""
+
+    LOW = 1
+    MEDIUM = 2
+    HIGH = 3
 
 
 class BuzzerSound(IntEnum):

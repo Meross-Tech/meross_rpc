@@ -88,10 +88,10 @@ class MerossBLEEntity(
         super()._handle_coordinator_update()
 
 
-class MS120Entity(MerossBLEEntity):
-    """Base for entities registered only on the MS120 platform set."""
+class MerossBLEConfigEntity(MerossBLEEntity):
+    """Base for configuration entities with a cancellable initial read."""
 
-    coordinator: MerossBLEDataUpdateCoordinator[MS120Device]
+    coordinator: MerossBLEDataUpdateCoordinator[MerossBLEDevice]
 
     @callback
     def _start_initial_read(self, read: Coroutine[Any, Any, None], name: str) -> None:
@@ -105,3 +105,9 @@ class MS120Entity(MerossBLEEntity):
             task.cancel()
 
         self.async_on_remove(cancel_read)
+
+
+class MS120Entity(MerossBLEConfigEntity):
+    """Base for entities registered only on the MS120 platform set."""
+
+    coordinator: MerossBLEDataUpdateCoordinator[MS120Device]

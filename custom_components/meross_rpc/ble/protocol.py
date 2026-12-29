@@ -20,6 +20,7 @@ from .const import (
     TAG_HISTORY_DELETE,
     TAG_HUMI_HISTORY_COUNT,
     TAG_HUMI_HISTORY_DATA,
+    TAG_MS420_SENSITIVITY,
     TAG_PRIVATE_SETTINGS,
     TAG_QUERY,
     TAG_SPECIAL,
@@ -30,6 +31,7 @@ from .const import (
     AlarmMuteDuration,
     DisplayParameter,
     DisplayTemperatureUnit,
+    MS420Sensitivity,
 )
 
 
@@ -247,6 +249,37 @@ def parse_buzzer(payload: bytes) -> int | None:
     for tag, value in iter_tlvs(payload):
         if tag == TAG_BUZZER and len(value) == 1:
             return value[0]
+    return None
+
+
+def build_ms420_sensitivity_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query the MS420 rain and drip sensitivity."""
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(TAG_QUERY, bytes([TAG_MS420_SENSITIVITY])),
+    )
+
+
+def build_ms420_sensitivity_write(
+    subdev_type: int, msg_id: int, sensitivity: MS420Sensitivity
+) -> bytes:
+    """Set the MS420 rain and drip sensitivity."""
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(TAG_MS420_SENSITIVITY, bytes([sensitivity])),
+    )
+
+
+def parse_ms420_sensitivity(payload: bytes) -> MS420Sensitivity | None:
+    """Decode a valid MS420 rain and drip sensitivity response."""
+    for tag, value in iter_tlvs(payload):
+        if tag == TAG_MS420_SENSITIVITY and len(value) == 1:
+            try:
+                return MS420Sensitivity(value[0])
+            except ValueError:
+                return None
     return None
 
 

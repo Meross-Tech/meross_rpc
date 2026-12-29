@@ -86,7 +86,12 @@ def load_modules():
         "bleak.backends.device": module("bleak.backends.device", BLEDevice=object),
         "bleak.backends.scanner": module("bleak.backends.scanner", AdvertisementData=object),
         "bleak_retry_connector": module("bleak_retry_connector", BleakClientWithServiceCache=object, clear_cache=AsyncMock(), establish_connection=AsyncMock()),
-        PREFIX + ".ble.entity": module(PREFIX + ".ble.entity", MerossBLEEntity=Entity, MS120Entity=Entity),
+        PREFIX + ".ble.entity": module(
+            PREFIX + ".ble.entity",
+            MerossBLEEntity=Entity,
+            MerossBLEConfigEntity=Entity,
+            MS120Entity=Entity,
+        ),
         PREFIX + ".ble.coordinator": module(PREFIX + ".ble.coordinator", MerossBLEConfigEntry=object, MerossBLEDataUpdateCoordinator=object),
     }
     with patch.dict(sys.modules, replacements):
@@ -206,6 +211,26 @@ class ProtocolTests(unittest.TestCase):
         )
         self.assertEqual(P.parse_buzzer(report), 0x82)
         self.assertIsNone(P.parse_buzzer(P.build_meross_frame(C.SUBDEV_MS120, 1, b"")))
+
+    def test_ms420_sensitivity_wire_format_and_parser(self):
+        request = P.build_ms420_sensitivity_write(
+            C.SUBDEV_MS420, 7, C.MS420Sensitivity.HIGH
+        )
+        self.assertEqual(request[7:-4], bytes.fromhex("3d 00 01 03"))
+        query = P.build_ms420_sensitivity_query(C.SUBDEV_MS420, 8)
+        self.assertEqual(query[7:-4], bytes.fromhex("02 00 01 3d"))
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_MS420_SENSITIVITY, b"\x02"),
+        )
+        self.assertIs(P.parse_ms420_sensitivity(report), C.MS420Sensitivity.MEDIUM)
+        invalid = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_MS420_SENSITIVITY, b"\x04"),
+        )
+        self.assertIsNone(P.parse_ms420_sensitivity(invalid))
 
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
@@ -387,6 +412,68 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._execute_once = AsyncMock(side_effect=OSError("adapter unavailable"))
         with self.assertRaisesRegex(M.device.MerossBLEError, "adapter unavailable"):
             await self.device.identify()
+
+
+class MS420SensitivityDeviceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = M.device.create_device(
+            SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="MS420"),
+            C.MerossModel.MS420,
+            retry_count=1,
+        )
+
+    async def test_read_sensitivity(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_MS420_SENSITIVITY, b"\x01"),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.assertIs(
+            await self.device.async_read_rain_drip_sensitivity(),
+            C.MS420Sensitivity.LOW,
+        )
+        self.device._request_raw.assert_awaited_once_with(
+            P.build_ms420_sensitivity_query(C.SUBDEV_MS420, 1),
+            response_tag=C.TAG_MS420_SENSITIVITY,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+
+    async def test_write_sensitivity_requires_matching_readback(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_MS420_SENSITIVITY, b"\x03"),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.assertIs(
+            await self.device.async_set_rain_drip_sensitivity(
+                C.MS420Sensitivity.HIGH
+            ),
+            C.MS420Sensitivity.HIGH,
+        )
+        self.device._request_raw.assert_awaited_once_with(
+            P.build_ms420_sensitivity_write(
+                C.SUBDEV_MS420, 1, C.MS420Sensitivity.HIGH
+            ),
+            response_tag=C.TAG_MS420_SENSITIVITY,
+            readback_frame=P.build_ms420_sensitivity_query(C.SUBDEV_MS420, 2),
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+
+    async def test_write_sensitivity_rejects_mismatched_readback(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_MS420_SENSITIVITY, b"\x01"),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
+            await self.device.async_set_rain_drip_sensitivity(
+                C.MS420Sensitivity.HIGH
+            )
 
 
 class CalibrationProtocolTests(unittest.TestCase):
@@ -884,7 +971,7 @@ class DisplayTemperatureUnitSelectTests(unittest.IsolatedAsyncioTestCase):
                 for model, platforms in M.lifecycle.PLATFORMS_BY_MODEL.items()
                 if "select" in platforms
             },
-            {C.MerossModel.MS120},
+            {C.MerossModel.MS120, C.MerossModel.MS420},
         )
 
     async def test_initial_state_comes_from_device(self) -> None:
@@ -962,6 +1049,55 @@ class DisplayParameterSelectTests(unittest.IsolatedAsyncioTestCase):
             await self.select.async_select_option("vpd")
         self.assertEqual(caught.exception.translation_key, "display_parameter_failed")
         self.assertEqual(self.select._attr_current_option, "temperature")
+
+
+class MS420SensitivitySelectTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.device = SimpleNamespace(
+            async_read_rain_drip_sensitivity=AsyncMock(),
+            async_set_rain_drip_sensitivity=AsyncMock(),
+        )
+        self.coordinator = SimpleNamespace(
+            base_unique_id="aabbccddeeff", device=self.device
+        )
+        self.select = M.select.MerossRainDripSensitivitySelect(self.coordinator)
+        self.select.async_write_ha_state = Mock()
+
+    async def test_initial_state_comes_from_device(self) -> None:
+        self.device.async_read_rain_drip_sensitivity.return_value = (
+            C.MS420Sensitivity.MEDIUM
+        )
+        await self.select.async_update()
+        self.assertEqual(self.select._attr_current_option, "medium")
+
+    async def test_select_updates_after_confirmation(self) -> None:
+        self.device.async_set_rain_drip_sensitivity.return_value = (
+            C.MS420Sensitivity.HIGH
+        )
+        await self.select.async_select_option("high")
+        self.device.async_set_rain_drip_sensitivity.assert_awaited_once_with(
+            C.MS420Sensitivity.HIGH
+        )
+        self.assertEqual(self.select._attr_current_option, "high")
+
+    async def test_mismatch_reports_failure(self) -> None:
+        self.device.async_set_rain_drip_sensitivity.return_value = (
+            C.MS420Sensitivity.LOW
+        )
+        with self.assertRaises(M.HAError) as caught:
+            await self.select.async_select_option("high")
+        self.assertEqual(
+            caught.exception.translation_key, "rain_drip_sensitivity_failed"
+        )
+        self.assertEqual(self.select._attr_current_option, "low")
+
+    async def test_unconfirmed_write_clears_state(self) -> None:
+        self.device.async_set_rain_drip_sensitivity.side_effect = (
+            M.device.MerossBLEError("no response")
+        )
+        with self.assertRaises(M.HAError):
+            await self.select.async_select_option("medium")
+        self.assertIsNone(self.select._attr_current_option)
 
 
 class MuteDurationTests(unittest.IsolatedAsyncioTestCase):
