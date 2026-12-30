@@ -31,6 +31,12 @@ function openSound(root, card, ids) {
   async function perform(action) {
     const option = select.value;
     const preview = action === "test";
+    if (!option) {
+      status.className = "error";
+      status.textContent = "Choose a sound first.";
+      update();
+      return;
+    }
     update(true);
     status.className = "";
     status.textContent = preview ? "Testing…" : "Saving…";

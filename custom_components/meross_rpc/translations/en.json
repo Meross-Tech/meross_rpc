@@ -356,6 +356,9 @@
       },
       "humidity_calibration": {
         "name": "Calibration - Humidity"
+      },
+      "detection_delay": {
+        "name": "Detection delay"
       }
     }
   },
@@ -389,6 +392,9 @@
     },
     "identify_failed": {
       "message": "Could not confirm Identify. Press the device's physical button to wake it, then click Identify again. If it still fails, check the Bluetooth connection."
+    },
+    "detection_delay_failed": {
+      "message": "Could not confirm the MS420 detection delay. Wake the device and try again."
     }
   }
 }

@@ -110,7 +110,9 @@ def build_display_temperature_unit_write(
 def build_alarm_mute_frame(subdev_type: int, msg_id: int) -> bytes:
     """Request silence. The device decides whether and for how long to mute."""
     controls = bytes([0x82, 0x02])
-    return build_meross_frame(subdev_type, msg_id, build_tlv(TAG_ALARM_CONTROL, controls))
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_ALARM_CONTROL, controls)
+    )
 
 
 def build_mute_duration_query(subdev_type: int, msg_id: int) -> bytes:
@@ -125,7 +127,9 @@ def build_mute_duration_write(
 ) -> bytes:
     """Set only function 0, leaving button enablement unchanged."""
     fields = bytes([0x00, AlarmMuteDuration(duration)])
-    return build_meross_frame(subdev_type, msg_id, build_tlv(TAG_BUTTON_SETTINGS, fields))
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_BUTTON_SETTINGS, fields)
+    )
 
 
 def parse_mute_duration(payload: bytes) -> AlarmMuteDuration | None:
@@ -182,9 +186,7 @@ def build_display_parameter_write(
     )
 
 
-def build_history_count_frame(
-    subdev_type: int, tag: int, msg_id: int = 1
-) -> bytes:
+def build_history_count_frame(subdev_type: int, tag: int, msg_id: int = 1) -> bytes:
     """Query history count (0x46 temperature / 0x48 humidity)."""
     return build_meross_frame(subdev_type, msg_id, build_tlv(tag, b""))
 
@@ -301,6 +303,37 @@ def build_ms420_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
     )
 
 
+def build_ms420_detection_delay_write(
+    subdev_type: int, msg_id: int, function: int, value: int
+) -> bytes:
+    """Set one MS420 alarm detection delay in seconds."""
+    if function not in (0, 1) or not 0 <= value <= 60:
+        raise ValueError(
+            f"Invalid MS420 detection delay: function={function}, value={value}"
+        )
+    return build_meross_frame(
+        subdev_type,
+        msg_id,
+        build_tlv(TAG_ALARM_CONTROL, bytes([function, value])),
+    )
+
+
+def parse_ms420_detection_delays(payload: bytes) -> tuple[int, int] | None:
+    """Decode both MS420 detection delays from a 0x27 function/value list."""
+    values: dict[int, int] = {}
+    for tag, data in iter_tlvs(payload):
+        if tag != TAG_ALARM_CONTROL or len(data) % 2:
+            continue
+        for function, value in zip(data[::2], data[1::2], strict=True):
+            if function in (0, 1):
+                if function in values or value > 60:
+                    return None
+                values[function] = value
+    if 0 not in values or 1 not in values:
+        return None
+    return values[0], values[1]
+
+
 def build_ms420_buzzer_write(subdev_type: int, msg_id: int, value: int) -> bytes:
     """Set MS420 alarm sound function 3."""
     if not _valid_buzzer_sound(value, MerossModel.MS420):
@@ -392,7 +425,9 @@ def parse_subtags(payload: bytes) -> list[tuple[int, bytes]]:
     return records
 
 
-def parse_calibration(payload: bytes, expected_subtag: int, scale: float) -> float | None:
+def parse_calibration(
+    payload: bytes, expected_subtag: int, scale: float
+) -> float | None:
     """Read one signed calibration value from an F7 response."""
     try:
         records = parse_subtags(payload)

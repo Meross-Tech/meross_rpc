@@ -12,10 +12,12 @@ from ..const import (
 from ..protocol import (
     build_ms420_buzzer_query,
     build_ms420_buzzer_write,
+    build_ms420_detection_delay_write,
     build_ms420_sensitivity_query,
     build_ms420_sensitivity_write,
     parse_ack_code,
     parse_ms420_buzzer,
+    parse_ms420_detection_delays,
     parse_ms420_sensitivity,
 )
 from . import DEVICE_LOGGER as _LOGGER
@@ -30,6 +32,7 @@ class MS420Device(BuzzerDevice):
         Platform.BINARY_SENSOR,
         Platform.SENSOR,
         Platform.BUTTON,
+        Platform.NUMBER,
         Platform.SELECT,
     )
 
@@ -107,7 +110,9 @@ class MS420Device(BuzzerDevice):
     async def async_set_buzzer_settings(self, value: int) -> int:
         """Write and read back the MS420 alarm sound byte."""
         try:
-            frame = build_ms420_buzzer_write(self.subdev_type, self._next_msg_id(), value)
+            frame = build_ms420_buzzer_write(
+                self.subdev_type, self._next_msg_id(), value
+            )
         except ValueError as err:
             raise MerossBLEError(f"Invalid MS420 buzzer value: {value}") from err
         query = build_ms420_buzzer_query(self.subdev_type, self._next_msg_id())
@@ -119,6 +124,59 @@ class MS420Device(BuzzerDevice):
             retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
         return self._decode_buzzer(raw)
+
+    async def async_read_detection_delays(self) -> tuple[int, int]:
+        """Read the MS420 with-detection and without-detection delays."""
+        query = build_ms420_buzzer_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_ALARM_CONTROL,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+        delays = parse_ms420_detection_delays(raw)
+        if parse_ack_code(raw) not in (None, ACK_SUCCESS) or delays is None:
+            raise MerossBLEError(
+                f"MS420 detection delays were not confirmed (ACK={parse_ack_code(raw)}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        _LOGGER.debug("%s: MS420 detection delays confirmed: %s", self.address, delays)
+        return delays
+
+    async def async_set_detection_delay(self, function: int, value: int) -> int:
+        """Set one MS420 detection delay and verify the reported value."""
+        try:
+            frame = build_ms420_detection_delay_write(
+                self.subdev_type, self._next_msg_id(), function, value
+            )
+        except ValueError as err:
+            raise MerossBLEError(str(err)) from err
+        query = build_ms420_buzzer_query(self.subdev_type, self._next_msg_id())
+        raw = await self._request_raw(
+            frame,
+            response_tag=TAG_ALARM_CONTROL,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
+        delays = parse_ms420_detection_delays(raw)
+        if parse_ack_code(raw) not in (None, ACK_SUCCESS) or delays is None:
+            raise MerossBLEError(
+                f"MS420 detection delays were not confirmed (ACK={parse_ack_code(raw)}, "
+                f"notify={raw.hex() or '<empty>'})"
+            )
+        reported = delays[function]
+        if reported != value:
+            raise MerossBLEError(
+                f"MS420 detection delay mismatch: expected {value}, reported {reported}"
+            )
+        _LOGGER.debug(
+            "%s: MS420 detection delay confirmed function=%s value=%s",
+            self.address,
+            function,
+            reported,
+        )
+        return reported
 
     def _decode_buzzer(self, raw: bytes) -> int:
         """Require a valid MS420 function 3 response."""

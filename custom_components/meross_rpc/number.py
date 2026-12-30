@@ -6,7 +6,12 @@ import asyncio
 from abc import abstractmethod
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -20,10 +25,11 @@ from .ble.const import (
     TEMP_CALIBRATION_MAX,
     TEMP_CALIBRATION_MIN,
     TEMP_CALIBRATION_STEP,
+    MerossModel,
 )
 from .ble.coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .ble.device import MerossBLEError
-from .ble.entity import MS120Entity
+from .ble.entity import MerossBLEConfigEntity, MS120Entity
 
 PARALLEL_UPDATES = 0
 
@@ -33,14 +39,80 @@ async def async_setup_entry(
     entry: MerossBLEConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up MS120 calibration entities."""
+    """Set up model-specific number entities."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [
+    entities = []
+    if coordinator.model is MerossModel.MS120:
+        entities = [
             MerossTemperatureCalibrationNumber(coordinator),
             MerossHumidityCalibrationNumber(coordinator),
         ]
-    )
+    elif coordinator.model is MerossModel.MS420:
+        entities = [MerossDetectionDelayNumber(coordinator)]
+    async_add_entities(entities)
+
+
+class MerossDetectionDelayNumber(MerossBLEConfigEntity, NumberEntity):
+    """Configure one MS420 alarm detection delay."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = 0
+    _attr_native_max_value = 60
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._function = 0
+        self._kind = "detection"
+        self._attr_translation_key = "detection_delay"
+        self._attr_unique_id = f"{coordinator.base_unique_id}-detection-delay"
+        self._delay_lock = asyncio.Lock()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._start_initial_read(
+            self._async_read_initial_value(), f"read_{self._kind}_delay"
+        )
+
+    async def _async_read_initial_value(self) -> None:
+        await self.coordinator.device.async_wait_for_connect_window(
+            reason=f"Read MS420 {self._kind} detection delay"
+        )
+        await self.async_update()
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        async with self._delay_lock:
+            try:
+                delays = await self.coordinator.device.async_read_detection_delays()
+                self._attr_native_value = delays[self._function]
+            except MerossBLEError as err:
+                LOGGER.debug(
+                    "Could not read MS420 %s detection delay: %s", self._kind, err
+                )
+
+    async def async_set_native_value(self, value: float) -> None:
+        requested = int(value)
+        async with self._delay_lock:
+            try:
+                current = await self.coordinator.device.async_set_detection_delay(
+                    self._function, requested
+                )
+            except MerossBLEError as err:
+                LOGGER.warning(
+                    "Could not set MS420 %s detection delay: %s", self._kind, err
+                )
+                self._attr_native_value = None
+                self.async_write_ha_state()
+                raise HomeAssistantError(
+                    "Could not confirm the MS420 detection delay. Wake the device and try again.",
+                    translation_domain=DOMAIN,
+                    translation_key="detection_delay_failed",
+                ) from err
+            self._attr_native_value = current
+            self.async_write_ha_state()
 
 
 class MerossCalibrationNumber(MS120Entity, NumberEntity):

@@ -73,6 +73,7 @@ def load_modules():
             EntityCategory=SimpleNamespace(CONFIG="config"),
             PERCENTAGE="%",
             UnitOfTemperature=SimpleNamespace(CELSIUS="°C"),
+            UnitOfTime=SimpleNamespace(SECONDS="s"),
             Platform=platform,
         ),
         "homeassistant.core": module("homeassistant.core", HomeAssistant=object),
@@ -248,6 +249,25 @@ class ProtocolTests(unittest.TestCase):
                 C.SUBDEV_MS420, 1, P.build_tlv(C.TAG_ALARM_CONTROL, value)
             )
             self.assertIsNone(P.parse_ms420_buzzer(invalid))
+
+    def test_ms420_detection_delay_wire_format_and_parser(self) -> None:
+        request = P.build_ms420_detection_delay_write(C.SUBDEV_MS420, 7, 0, 12)
+        self.assertEqual(request[7:-4], bytes.fromhex("27 0002 00 0c"))
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            1,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("00 0c 01 1e 03 86")),
+        )
+        self.assertEqual(P.parse_ms420_detection_delays(report), (12, 30))
+        for value in (
+            bytes.fromhex("00 3d 01 1e"),
+            bytes.fromhex("00 0c 00 1e"),
+            bytes.fromhex("00 0c"),
+        ):
+            invalid = P.build_meross_frame(
+                C.SUBDEV_MS420, 1, P.build_tlv(C.TAG_ALARM_CONTROL, value)
+            )
+            self.assertIsNone(P.parse_ms420_detection_delays(invalid))
 
 
 class DeviceTests(unittest.IsolatedAsyncioTestCase):
@@ -548,6 +568,31 @@ class MS420BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.device._request_raw = AsyncMock(return_value=report)
         self.assertEqual(await self.device.async_read_buzzer_settings(), 0x85)
+
+    async def test_detection_delay_read_and_write(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("00 0c 01 1e 03 86")),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.assertEqual(await self.device.async_read_detection_delays(), (12, 30))
+        self.assertEqual(await self.device.async_set_detection_delay(1, 30), 30)
+        self.assertEqual(self.device._request_raw.await_count, 2)
+        write = self.device._request_raw.await_args_list[1]
+        self.assertEqual(write.args[0][7:-4], bytes.fromhex("27 0002 01 1e"))
+
+    async def test_detection_delay_rejects_invalid_value_and_mismatch(self) -> None:
+        with self.assertRaises(M.device.MerossBLEError):
+            await self.device.async_set_detection_delay(0, 61)
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_ALARM_CONTROL, bytes.fromhex("00 0c 01 1d")),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
+            await self.device.async_set_detection_delay(1, 30)
 
     async def test_unsupported_sound_is_not_sent(self) -> None:
         self.device._request_raw = AsyncMock()
@@ -974,7 +1019,9 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("aabbccddeeff-identify", looked_up)
                 self.assertIn("aabbccddeeff-rssi", looked_up)
                 self.assertIn("aabbccddeeff-vibration", looked_up)
-                self.assertEqual(registry.async_remove.call_count, 2)
+                self.assertIn("aabbccddeeff-detection-delay-detection", looked_up)
+                self.assertIn("aabbccddeeff-detection-delay-no_detection", looked_up)
+                self.assertEqual(registry.async_remove.call_count, 4)
                 self.assertIn("button", M.lifecycle.PLATFORMS_BY_MODEL[model])
 
 
