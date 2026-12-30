@@ -48,6 +48,7 @@ async def async_setup_entry(
         entities = [
             MerossRainDripSensitivitySelect(coordinator),
             MerossBuzzerSoundSelect(coordinator),
+            MerossMuteDurationSelect(coordinator),
         ]
     else:
         entities = []
@@ -224,7 +225,7 @@ class MerossDisplayParameterSelect(MS120Entity, SelectEntity):
                 raise _parameter_write_error()
 
 
-class MerossMuteDurationSelect(MS120Entity, SelectEntity):
+class MerossMuteDurationSelect(MerossBLEConfigEntity, SelectEntity):
     """Set the duration used by the firmware when a mute action arrives."""
 
     _attr_entity_category = EntityCategory.CONFIG

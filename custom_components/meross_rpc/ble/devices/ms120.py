@@ -18,8 +18,6 @@ from ..const import (
     MEROSS_CHAR_NOTIFY,
     SUBTAG_HUMIDITY_CALIBRATION,
     SUBTAG_TEMPERATURE_CALIBRATION,
-    TAG_ALARM_CONTROL,
-    TAG_BUTTON_SETTINGS,
     TAG_BUZZER,
     TAG_DISPLAY_TEMPERATURE_UNIT,
     TAG_HUMI_HISTORY_COUNT,
@@ -28,7 +26,6 @@ from ..const import (
     TAG_SUB_PROTOCOL,
     TAG_TEMP_HISTORY_COUNT,
     TAG_TEMP_HISTORY_DATA,
-    AlarmMuteDuration,
     DisplayParameter,
     DisplayTemperatureUnit,
     MerossModel,
@@ -36,7 +33,6 @@ from ..const import (
 from ..parser import MerossAdvertisement
 from ..protocol import (
     HistorySample,
-    build_alarm_mute_frame,
     build_buzzer_query,
     build_buzzer_write,
     build_calibration_write,
@@ -46,28 +42,24 @@ from ..protocol import (
     build_display_temperature_unit_write,
     build_humi_history_count_frame,
     build_humi_history_data_frame,
-    build_mute_duration_query,
-    build_mute_duration_write,
     build_subprotocol_query,
     build_temp_history_count_frame,
     build_temp_history_data_frame,
     iter_tlvs,
     parse_ack_code,
-    parse_ack_success,
     parse_buzzer,
     parse_calibration,
     parse_display_parameter,
     parse_display_temperature_unit,
     parse_history_count,
     parse_history_samples,
-    parse_mute_duration,
 )
 from . import DEVICE_LOGGER as _LOGGER
 from .base import MerossBLEError
-from .buzzer import BuzzerDevice
+from .mute import AlarmMuteDevice
 
 
-class MS120Device(BuzzerDevice):
+class MS120Device(AlarmMuteDevice):
     """Temperature and humidity sensor."""
 
     platforms = (
@@ -93,10 +85,6 @@ class MS120Device(BuzzerDevice):
                 adv.data["alarm_status"],
             )
         return super().update_from_advertisement(adv)
-
-    def _can_send_frame(self, frame: bytes) -> bool:
-        # The alarm may clear while waiting for the shared BLE slot.
-        return frame[7] != TAG_ALARM_CONTROL or self.alarm_active
 
     async def async_read_display_temperature_unit(self) -> DisplayTemperatureUnit:
         """Read the temperature unit shown on the device screen."""
@@ -134,72 +122,6 @@ class MS120Device(BuzzerDevice):
             "%s: Display temperature unit confirmed: %s", self.address, unit.name
         )
         return unit
-
-    @property
-    def alarm_active(self) -> bool:
-        """Use the advertised alarm bitmap only to gate the mute action."""
-        status = self._data.get("alarm_status")
-        return (
-            self.model is MerossModel.MS120
-            and isinstance(status, int)
-            and 0 < status < 0xFF
-        )
-
-    async def async_mute_alarm(self) -> None:
-        """Send a single action, independently of the configured duration."""
-        if not self.alarm_active:
-            raise MerossBLEError("No active MS120 alarm")
-        frame = build_alarm_mute_frame(self.subdev_type, self._next_msg_id())
-        _LOGGER.debug(
-            "%s: MS120 alarm mute starting frame=%s", self.address, frame.hex()
-        )
-        raw = await self._request_raw(frame)
-        if not parse_ack_success(raw):
-            raise MerossBLEError(
-                f"MS120 alarm mute unconfirmed (ACK={parse_ack_code(raw)}, "
-                f"notify={raw.hex() or '<empty>'})"
-            )
-        _LOGGER.debug("%s: MS120 alarm mute acknowledged", self.address)
-
-    async def async_read_mute_duration(self) -> AlarmMuteDuration:
-        """Read MS120 button setting 0 in minutes."""
-        if self.model is not MerossModel.MS120:
-            raise MerossBLEError("Mute duration requires MS120")
-        query = build_mute_duration_query(self.subdev_type, self._next_msg_id())
-        raw = await self._request_raw(query, response_tag=TAG_BUTTON_SETTINGS)
-        return self._decode_mute_duration(raw)
-
-    async def async_set_mute_duration(
-        self, duration: AlarmMuteDuration
-    ) -> AlarmMuteDuration:
-        """Save a local preference, then read it back in the same session."""
-        if self.model is not MerossModel.MS120:
-            raise MerossBLEError("Mute duration requires MS120")
-        frame = build_mute_duration_write(
-            self.subdev_type, self._next_msg_id(), duration
-        )
-        query = build_mute_duration_query(self.subdev_type, self._next_msg_id())
-        raw = await self._request_raw(
-            frame, response_tag=TAG_BUTTON_SETTINGS, readback_frame=query
-        )
-        reported = self._decode_mute_duration(raw)
-        if reported != duration:
-            raise MerossBLEError(
-                f"MS120 mute duration mismatch: {duration.name} vs {reported.name}"
-            )
-        _LOGGER.debug(
-            "%s: MS120 mute duration confirmed: %s", self.address, reported.name
-        )
-        return reported
-
-    def _decode_mute_duration(self, raw: bytes) -> AlarmMuteDuration:
-        duration = parse_mute_duration(raw)
-        _LOGGER.debug(
-            "%s: MS120 mute duration response=%s", self.address, raw.hex() or "<empty>"
-        )
-        if parse_ack_code(raw) not in (None, ACK_SUCCESS) or duration is None:
-            raise MerossBLEError("No supported MS120 mute duration reported")
-        return duration
 
     async def async_read_buzzer_settings(self) -> int:
         """Read the MS120 alarm sound byte."""

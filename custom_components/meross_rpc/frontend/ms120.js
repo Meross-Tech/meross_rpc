@@ -70,7 +70,7 @@ function onRoute() {
     container.prepend(hint);
     mounted.wakeHint = hint;
     container.append(mounted);
-    if (isMs120) mounted.restoreMute = watchMuteButton(card, entry);
+    if (isMs120 || isMs420) mounted.restoreMute = watchMuteButton(card, entry);
     mounted.restoreSound = groupSoundControls(root, card, entry);
     layout.observe(page.shadowRoot, { childList: true, subtree: true });
     return;

@@ -22,10 +22,10 @@ from ..protocol import (
 )
 from . import DEVICE_LOGGER as _LOGGER
 from .base import MerossBLEError
-from .buzzer import BuzzerDevice
+from .mute import AlarmMuteDevice
 
 
-class MS420Device(BuzzerDevice):
+class MS420Device(AlarmMuteDevice):
     """Water leak sensor."""
 
     platforms = (

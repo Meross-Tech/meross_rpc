@@ -370,10 +370,10 @@
       "message": "Could not test the device sound. Wake the device with its physical button and try again."
     },
     "mute_duration_failed": {
-      "message": "Could not confirm the mute duration on the MS120. Wake the device and check that the firmware supports this setting."
+      "message": "Could not confirm the mute duration. Wake the device and check that the firmware supports this setting."
     },
     "alarm_mute_failed": {
-      "message": "Could not confirm alarm mute. Check the MS120 before retrying."
+      "message": "Could not confirm alarm mute. Check the device before retrying."
     },
     "buzzer_save_failed": {
       "message": "Could not save the device sound. Wake the device with its physical button and try again."

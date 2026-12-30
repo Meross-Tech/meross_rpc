@@ -1,4 +1,4 @@
-"""Identify and MS120 alarm sound actions for Meross Bluetooth devices."""
+"""Identify and alarm sound actions for Meross Bluetooth devices."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN, LOGGER, MerossModel
 from .coordinator import MerossBLEConfigEntry, MerossBLEDataUpdateCoordinator
 from .device import MerossBLEError
-from .entity import MerossBLEEntity, MS120Entity
+from .entity import MerossBLEConfigEntity, MerossBLEEntity
 
 PARALLEL_UPDATES = 0
 
@@ -24,15 +24,11 @@ async def async_setup_entry(
     """Register BLE buttons for this model."""
     coordinator = entry.runtime_data
     entities: list[MerossBLEEntity] = [MerossBLEIdentifyButton(coordinator)]
-    if coordinator.model is MerossModel.MS120:
+    if coordinator.model is MerossModel.MS120 or coordinator.model is MerossModel.MS420:
         entities.extend(
             [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
         )
         entities.append(MerossAlarmMuteButton(coordinator))
-    elif coordinator.model is MerossModel.MS420:
-        entities.extend(
-            [MerossBuzzerTestButton(coordinator), MerossBuzzerSaveButton(coordinator)]
-        )
     async_add_entities(entities)
 
 
@@ -67,7 +63,7 @@ class MerossBLEIdentifyButton(MerossBLEEntity, ButtonEntity):
             self.coordinator.async_update_listeners()
 
 
-class MerossAlarmMuteButton(MS120Entity, ButtonEntity):
+class MerossAlarmMuteButton(MerossBLEConfigEntity, ButtonEntity):
     """Silence an alarm without changing the sound selection."""
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -92,7 +88,7 @@ class MerossAlarmMuteButton(MS120Entity, ButtonEntity):
                 "%s: Alarm mute failed: %s", self.coordinator.base_unique_id, err
             )
             raise HomeAssistantError(
-                "Could not confirm alarm mute. Check the MS120 before retrying.",
+                "Could not confirm alarm mute. Check the device before retrying.",
                 translation_domain=DOMAIN,
                 translation_key="alarm_mute_failed",
             ) from err

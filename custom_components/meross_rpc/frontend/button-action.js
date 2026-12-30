@@ -47,7 +47,7 @@ export function watchMuteButton(card, entry) {
           if (diff?.["-"]?.a?.includes("alarm_active")) alarm = false;
           render();
         }, { type: "subscribe_entities", entity_ids: [id] }).catch((err) => {
-          console.warn("Meross MS120 mute button subscription", err);
+          console.warn("Meross alarm mute button subscription", err);
         });
       }
     }

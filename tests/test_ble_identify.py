@@ -594,6 +594,36 @@ class MS420BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(M.device.MerossBLEError, "mismatch"):
             await self.device.async_set_detection_delay(1, 30)
 
+    async def test_mute_duration_read_and_write(self) -> None:
+        report = P.build_meross_frame(
+            C.SUBDEV_MS420,
+            2,
+            P.build_tlv(C.TAG_BUTTON_SETTINGS, bytes([0, 30])),
+        )
+        self.device._request_raw = AsyncMock(return_value=report)
+        self.assertEqual(
+            await self.device.async_read_mute_duration(), C.AlarmMuteDuration.MINUTES_30
+        )
+        self.assertEqual(
+            await self.device.async_set_mute_duration(C.AlarmMuteDuration.MINUTES_30),
+            C.AlarmMuteDuration.MINUTES_30,
+        )
+        self.assertEqual(self.device._request_raw.await_count, 2)
+        write = self.device._request_raw.await_args_list[1]
+        self.assertEqual(write.args[0][7:-4], bytes.fromhex("41 0002 00 1e"))
+
+    async def test_mute_alarm_requires_advertised_alarm_and_sends_action(self) -> None:
+        self.device._request_raw = AsyncMock(return_value=ack())
+        with self.assertRaisesRegex(M.device.MerossBLEError, "No active"):
+            await self.device.async_mute_alarm()
+        self.device._request_raw.assert_not_awaited()
+        self.device.data["alarm_status"] = 1
+        await self.device.async_mute_alarm()
+        self.assertEqual(
+            self.device._request_raw.await_args.args[0][7:-4],
+            bytes.fromhex("27 0002 82 02"),
+        )
+
     async def test_unsupported_sound_is_not_sent(self) -> None:
         self.device._request_raw = AsyncMock()
         for value in (0x88, 0xC8):
@@ -1000,9 +1030,9 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
                 await M.button.async_setup_entry(None, SimpleNamespace(runtime_data=self.coordinator), entities.extend)
                 expected_count = (
                     4
-                    if model is C.MerossModel.MS120
-                    else 3
                     if model is C.MerossModel.MS420
+                    else 4
+                    if model is C.MerossModel.MS120
                     else 1
                 )
                 self.assertEqual(len(entities), expected_count)

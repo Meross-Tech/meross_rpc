@@ -102,6 +102,8 @@ class DeviceModelTests(unittest.IsolatedAsyncioTestCase):
                     "buzzer_sound",
                     "test-buzzer",
                     "save-buzzer",
+                    "mute-duration",
+                    "mute-alarm",
                 },
             ),
             (
@@ -178,7 +180,7 @@ class DeviceModelTests(unittest.IsolatedAsyncioTestCase):
         first.data["alarm_status"] = 1
         self.assertIsNone(second._buzzer_pending_value)
         self.assertFalse(second.alarm_active)
-        for model in (MerossModel.MS220, MerossModel.MS420, MerossModel.MS700):
+        for model in (MerossModel.MS220, MerossModel.MS700):
             with self.subTest(model=model):
                 other = create_device(self.ble, model)
                 self.assertFalse(hasattr(other, "async_set_display_parameter"))
