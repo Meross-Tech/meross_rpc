@@ -55,6 +55,7 @@ from .ble.const import (
 )
 from .ble.device import MerossBLEError, create_device
 from .ble.parser import MerossAdvertisement, parse_advertisement_data
+from .ble.protocol import MS420AlarmMode, MS420BasicAlarms
 from .const import (
     CONF_CONNECTION,
     CONNECTION_BLUETOOTH,
@@ -652,16 +653,19 @@ class RefossConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class MerossBluetoothOptionsFlow(OptionsFlow):
-    """Bluetooth connection options and MS120 alarm conditions."""
+    """Bluetooth connection options and device alarm conditions."""
 
     _alarm_form: AlarmForm
+    _basic_alarms: MS420BasicAlarms
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        if self.config_entry.data.get(CONF_MODEL) == MerossModel.MS120:
+        model = self.config_entry.data.get(CONF_MODEL)
+        if model in (MerossModel.MS120, MerossModel.MS420):
+            alarm_step = "basic_alarms" if model == MerossModel.MS420 else "alarms"
             return self.async_show_menu(
-                step_id="init", menu_options=["alarms", "connection"]
+                step_id="init", menu_options=[alarm_step, "connection"]
             )
         return await self.async_step_connection(user_input)
 
@@ -690,6 +694,52 @@ class MerossBluetoothOptionsFlow(OptionsFlow):
                 "model": MODEL_FRIENDLY_NAME.get(MerossModel(model), str(model)),
             },
         )
+
+    async def async_step_basic_alarms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the MS420 basic conditions together because they share one byte."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="alarm_unavailable")
+        device = entry.runtime_data.device
+        if user_input is None:
+            try:
+                self._basic_alarms = await device.async_read_basic_alarms()
+            except MerossBLEError as err:
+                LOGGER.warning("Could not read MS420 basic alarms: %s", err)
+                return self.async_abort(reason="alarm_read_failed")
+            modes = vol.In(
+                {"off": "Off", "detected": "Detected", "not_detected": "Not detected"}
+            )
+            return self.async_show_form(
+                step_id="basic_alarms",
+                data_schema=vol.Schema(
+                    {
+                        vol.Required(key, default=mode.name.lower()): modes
+                        for key, mode in (
+                            ("rain", self._basic_alarms.rain),
+                            ("water_leak", self._basic_alarms.water_leak),
+                            ("freeze", self._basic_alarms.freeze),
+                        )
+                    }
+                ),
+                last_step=True,
+            )
+
+        alarms = MS420BasicAlarms(
+            rain=MS420AlarmMode[user_input["rain"].upper()],
+            water_leak=MS420AlarmMode[user_input["water_leak"].upper()],
+            freeze=MS420AlarmMode[user_input["freeze"].upper()],
+            reserved=self._basic_alarms.reserved,
+        )
+        if alarms != self._basic_alarms:
+            try:
+                await device.async_set_basic_alarms(alarms)
+            except MerossBLEError as err:
+                LOGGER.warning("Could not confirm MS420 basic alarms: %s", err)
+                return self.async_abort(reason="alarm_write_failed")
+        return self.async_create_entry(title="", data=entry.options)
 
     async def async_step_alarms(
         self, user_input: dict[str, Any] | None = None

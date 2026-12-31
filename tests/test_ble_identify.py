@@ -236,7 +236,7 @@ class ProtocolTests(unittest.TestCase):
     def test_ms420_buzzer_wire_format_and_parser(self) -> None:
         request = P.build_ms420_buzzer_write(C.SUBDEV_MS420, 7, 0xC6)
         self.assertEqual(request[7:-4], bytes.fromhex("27 0002 03 c6"))
-        query = P.build_ms420_buzzer_query(C.SUBDEV_MS420, 8)
+        query = P.build_ms420_alarm_query(C.SUBDEV_MS420, 8)
         self.assertEqual(query[7:-4], bytes.fromhex("02 0001 27"))
         report = P.build_meross_frame(
             C.SUBDEV_MS420,
@@ -340,6 +340,8 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
             P.build_mute_duration_write(C.SUBDEV_MS120, 1, C.AlarmMuteDuration.MINUTES_30),
             response_tag=0x41,
             readback_frame=P.build_mute_duration_query(C.SUBDEV_MS120, 2),
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
 
     async def test_change_duration_requires_matching_readback(self) -> None:
@@ -354,6 +356,8 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
             P.build_mute_duration_write(C.SUBDEV_MS120, 2, new),
             response_tag=0x41,
             readback_frame=P.build_mute_duration_query(C.SUBDEV_MS120, 3),
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
 
     async def test_duration_does_not_affect_mute_command(self) -> None:
@@ -667,7 +671,7 @@ class MS420BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         writes = [
             call.args[0][7:-4]
             for call in self.device._request_raw.await_args_list
-            if "readback_frame" in call.kwargs
+            if call.kwargs.get("readback_frame") is not None
         ]
         self.assertEqual(
             writes,
@@ -739,7 +743,7 @@ class MS420BuzzerDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.device._request_raw.assert_awaited_once_with(
             P.build_ms420_buzzer_write(C.SUBDEV_MS420, 1, 0x86),
             response_tag=C.TAG_ALARM_CONTROL,
-            readback_frame=P.build_ms420_buzzer_query(C.SUBDEV_MS420, 2),
+            readback_frame=P.build_ms420_alarm_query(C.SUBDEV_MS420, 2),
             retry_wait_for_new_advertisement=False,
             retry_advertisement_timeout=C.GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
@@ -1496,7 +1500,7 @@ class BuzzerSoundSelectTests(unittest.IsolatedAsyncioTestCase):
         self.device.set_buzzer_pending_value.assert_not_called()
 
     async def test_selection_during_startup_is_not_overwritten(self) -> None:
-        async def select_while_waiting(*, reason: str) -> None:
+        async def select_while_waiting(*, reason: str, **kwargs: object) -> None:
             await self.select.async_select_option("sound_3")
 
         self.device.async_wait_for_connect_window = select_while_waiting

@@ -295,7 +295,7 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
             self.sent, [QUERY, build_tlv(0xF7, NEW_TEMPERATURE + VPD), QUERY]
         )
         self.assertEqual(self.device._async_establish_connection.await_count, 2)
-        self.device._wait_advertisement.assert_not_awaited()
+        self.assertEqual(self.device._wait_advertisement.await_count, 2)
 
     async def test_failed_read_waits_for_new_advertisement_before_retry(self) -> None:
         self.device.retry_count = 2
@@ -306,14 +306,15 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
 
         async def wait_for_advertisement(timeout: float) -> bool:
             self.assertEqual(timeout, GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT)
-            self.assertEqual(connect.await_count, 1)
             self.assertEqual(self.sent, [])
+            if connect.await_count:
+                self.assertEqual(connect.await_count, 1)
             return True
 
         self.device._wait_advertisement = AsyncMock(side_effect=wait_for_advertisement)
         editor = await self.flow.async_step_alarms()
         self.assertEqual(editor["type"], FlowResultType.FORM)
-        self.device._wait_advertisement.assert_awaited_once()
+        self.assertEqual(self.device._wait_advertisement.await_count, 2)
         self.assertEqual(connect.await_count, 2)
         self.assertEqual(self.sent, [QUERY])
 
@@ -349,7 +350,8 @@ class AlarmOptionsTests(unittest.IsolatedAsyncioTestCase):
         connect.side_effect = [TimeoutError(), connect.return_value]
         result = await self.flow.async_step_alarms(data)
         self.assertEqual(result["type"], FlowResultType.CREATE_ENTRY)
-        self.device._wait_advertisement.assert_awaited_once_with(
+        self.assertEqual(self.device._wait_advertisement.await_count, 2)
+        self.device._wait_advertisement.assert_awaited_with(
             GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT
         )
         self.assertEqual(self.sent, [QUERY, build_tlv(0xF7, NEW_TEMPERATURE), QUERY])

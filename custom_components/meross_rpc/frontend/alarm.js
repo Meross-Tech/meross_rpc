@@ -1,5 +1,22 @@
 const endpoint = "config/config_entries/options/flow";
 
+function renderBasicAlarms(fields, text) {
+  const section = document.createElement("section");
+  section.className = "basic-alarms";
+  for (const field of fields) {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.name = field.name;
+    select.required = true;
+    for (const [value, name] of field.options) {
+      select.add(new Option(name, value, value === field.default, value === field.default));
+    }
+    label.append(text(`step.basic_alarms.data.${field.name}`) || field.name.replaceAll("_", " "), select);
+    section.append(label);
+  }
+  return section;
+}
+
 // Build controls from the same serialized Options Flow schema as the integration settings.
 function renderSection(section, text) {
   const group = document.createElement("section");
@@ -74,6 +91,7 @@ export async function openAlarms(root, card, entryId) {
   const [cancel, save] = dialog.querySelectorAll("button");
   const text = (key) => card.hass.localize(`component.meross_rpc.options.${key}`);
   let url;
+  let step;
   let busy = true;
   const cleanup = () => {
     if (url && !busy) {
@@ -81,7 +99,10 @@ export async function openAlarms(root, card, entryId) {
       url = undefined;
     }
   };
-  cancel.onclick = () => dialog.close();
+  cancel.onclick = () => {
+    cleanup();
+    dialog.close();
+  };
   dialog.oncancel = (event) => { if (cancel.disabled) event.preventDefault(); };
   dialog.onclose = () => { cleanup(); dialog.remove(); };
   root.append(dialog);
@@ -95,6 +116,11 @@ export async function openAlarms(root, card, entryId) {
     cancel.textContent = "Close";
   }
 
+  function updateSave() {
+    save.disabled = busy || (step === "basic_alarms" && !main.querySelector("option:checked:not([selected])"));
+  }
+  form.onchange = updateSave;
+
   async function request(settings) {
     busy = true;
     try {
@@ -106,40 +132,48 @@ export async function openAlarms(root, card, entryId) {
         if (!menu.flow_id) throw new Error("Missing options flow ID");
         url = `${endpoint}/${menu.flow_id}`;
         if (!dialog.open) return;
-        if (!menu.menu_options?.includes("alarms")) throw new Error("Missing alarms menu");
+        step = menu.menu_options?.find((id) => id === "alarms" || id === "basic_alarms");
+        if (!step) throw new Error("Missing alarms menu");
       }
-      const result = await hass.callApi("POST", url, settings ?? { next_step_id: "alarms" });
+      const result = await hass.callApi("POST", url, settings ?? { next_step_id: step });
       if (result.type === "abort" || result.type === "create_entry") {
         url = undefined;
         if (result.type === "abort") return finish(text(`abort.${result.reason}`) || result.reason, true);
         return finish("Alarm settings saved.", false);
       }
       if (!dialog.open) return;
-      if (result.step_id !== "alarms") throw new Error("Unexpected alarm configuration step");
+      if (result.step_id !== step) throw new Error("Unexpected alarm configuration step");
       if (settings) {
         status.className = "error";
         status.textContent = text(`error.${result.errors?.base}`) || "Check the limits and try again.";
         return;
       }
       const hint = document.createElement("p");
-      hint.textContent = "A range alarm triggers inside the limits after the delay.";
-      main.append(hint, ...result.data_schema.map((s) => renderSection(s, text)));
+      if (step === "basic_alarms") {
+        hint.textContent = text("step.basic_alarms.description") ||
+          "Choose when each sensor should trigger an alarm. Press the MS420 button before saving.";
+        main.append(hint, renderBasicAlarms(result.data_schema, text));
+      } else {
+        hint.textContent = "A range alarm triggers inside the limits after the delay.";
+        main.append(hint, ...result.data_schema.map((s) => renderSection(s, text)));
+      }
       status.textContent = "";
       save.hidden = false;
     } catch (err) {
-      console.warn("Meross MS120 alarm conditions", err);
+      console.warn("Meross alarm conditions", err);
       finish(settings ? "Could not confirm the changes. Reopen to check the device settings." :
-        "Could not read alarm settings. Wake the MS120 and retry, or use Meross integration settings.", true);
+        "Could not read alarm settings. Wake the device and retry, or use Meross integration settings.", true);
     } finally {
       busy = false;
-      main.inert = cancel.disabled = save.disabled = false;
+      main.inert = cancel.disabled = false;
+      updateSave();
       if (!dialog.open) cleanup();
     }
   }
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (busy || save.hidden) return;
-    const data = readSettings(main);
+    if (busy || save.disabled || save.hidden) return;
+    const data = step === "basic_alarms" ? Object.fromEntries(new FormData(form)) : readSettings(main);
     main.inert = cancel.disabled = save.disabled = true;
     status.className = "";
     status.textContent = "Saving and checking the device…";

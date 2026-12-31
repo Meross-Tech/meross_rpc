@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .ble.const import (
     DOMAIN,
+    GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
     HUMIDITY_CALIBRATION_MAX,
     HUMIDITY_CALIBRATION_MIN,
     HUMIDITY_CALIBRATION_STEP,
@@ -77,9 +78,12 @@ class MerossDetectionDelayNumber(MerossBLEConfigEntity, NumberEntity):
         )
 
     async def _async_read_initial_value(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason=f"Read MS420 {self._kind} detection delay"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason=f"Read MS420 {self._kind} detection delay",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         await self.async_update()
         self.async_write_ha_state()
 
@@ -144,9 +148,12 @@ class MerossCalibrationNumber(MS120Entity, NumberEntity):
         """Write the offset and return the device's reported value."""
 
     async def _async_read_initial_value(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason=f"Read {self._kind} calibration"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason=f"Read {self._kind} calibration",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         await self.async_update()
         self.async_write_ha_state()
 

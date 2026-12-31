@@ -34,7 +34,7 @@ export const styles = `
   section { border-top: 1px solid var(--divider-color); padding: 12px 0; }
   label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   label[hidden] { display: none; }
-  label:first-child { cursor: pointer; font-size: 16px; font-weight: 500; min-height: 32px; }
+  section:not(.basic-alarms) label:first-child { cursor: pointer; font-size: 16px; font-weight: 500; min-height: 32px; }
   label + label { margin-top: 10px; }
   input, select { width: 45%; box-sizing: border-box; padding: 9px;
     background: var(--secondary-background-color); border: 1px solid var(--divider-color);
@@ -51,6 +51,7 @@ export const styles = `
   [role=status] { padding: 8px 24px 14px; line-height: 1.45; }
   [role=status]:empty { display: none; }
   .error { color: var(--error-color); }
+  .basic-alarms select { width: auto; min-width: 45%; }
   .sound { width: min(400px, 94vw); }
   .sound h2 { display: flex; justify-content: space-between; align-items: center; margin: 12px 12px 8px 24px; }
   .sound h2 button { padding: 6px 12px; color: var(--secondary-text-color); font-size: 24px; }

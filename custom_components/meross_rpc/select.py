@@ -15,6 +15,7 @@ from .ble.const import (
     BUZZER_SOUND_MASK,
     BUZZER_SOUNDS_BY_MODEL,
     DOMAIN,
+    GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
     LOGGER,
     AlarmMuteDuration,
     BuzzerSound,
@@ -76,9 +77,12 @@ class MerossRainDripSensitivitySelect(MerossBLEConfigEntity, SelectEntity):
         )
 
     async def _async_read_initial_sensitivity(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason="Read MS420 rain/drip sensitivity"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read MS420 rain/drip sensitivity",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         await self.async_update()
         self.async_write_ha_state()
 
@@ -134,9 +138,12 @@ class MerossDisplayTemperatureUnitSelect(MS120Entity, SelectEntity):
         )
 
     async def _async_read_initial_unit(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason="Read display temperature unit"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read display temperature unit",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         await self.async_update()
         self.async_write_ha_state()
 
@@ -190,9 +197,12 @@ class MerossDisplayParameterSelect(MS120Entity, SelectEntity):
         )
 
     async def _async_read_initial_parameter(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason="Read display parameter"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read display parameter",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         await self.async_update()
         self.async_write_ha_state()
 
@@ -241,12 +251,17 @@ class MerossMuteDurationSelect(MerossBLEConfigEntity, SelectEntity):
     async def async_added_to_hass(self) -> None:
         """Start the read without blocking other entities."""
         await super().async_added_to_hass()
-        self._start_initial_read(self._async_read_initial_duration(), "read_mute_duration")
+        self._start_initial_read(
+            self._async_read_initial_duration(), "read_mute_duration"
+        )
 
     async def _async_read_initial_duration(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason="Read mute duration"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read mute duration",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         if self._attr_current_option is None:
             await self.async_update()
             self.async_write_ha_state()
@@ -267,7 +282,9 @@ class MerossMuteDurationSelect(MerossBLEConfigEntity, SelectEntity):
         requested = AlarmMuteDuration[option.upper()]
         async with self._lock:
             try:
-                duration = await self.coordinator.device.async_set_mute_duration(requested)
+                duration = await self.coordinator.device.async_set_mute_duration(
+                    requested
+                )
             except MerossBLEError as err:
                 LOGGER.warning("Could not set MS120 mute duration: %s", err)
                 self._attr_current_option = None
@@ -304,9 +321,12 @@ class MerossBuzzerSoundSelect(MerossBLEConfigEntity, SelectEntity):
         self._start_initial_read(self._async_read_initial_sound(), "read_buzzer_sound")
 
     async def _async_read_initial_sound(self) -> None:
-        await self.coordinator.device.async_wait_for_connect_window(
-            reason="Read buzzer settings"
+        connected = await self.coordinator.device.async_wait_for_connect_window(
+            reason="Read buzzer settings",
+            timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
+        if connected is False:
+            return
         # A selection made while waiting must not be replaced by the startup read.
         if self._attr_current_option is not None:
             return
@@ -318,7 +338,9 @@ class MerossBuzzerSoundSelect(MerossBLEConfigEntity, SelectEntity):
         async with self._buzzer_lock:
             try:
                 value = await self.coordinator.device.async_read_buzzer_settings()
-                self._attr_current_option = _buzzer_option(value, self.coordinator.model)
+                self._attr_current_option = _buzzer_option(
+                    value, self.coordinator.model
+                )
                 self.coordinator.device.set_buzzer_pending_value(value)
             except MerossBLEError as err:
                 LOGGER.debug("Could not read the buzzer setting: %s", err)

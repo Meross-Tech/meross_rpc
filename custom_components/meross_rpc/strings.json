@@ -94,10 +94,11 @@
   "options": {
     "step": {
       "init": {
-        "title": "MS120 settings",
-        "description": "Press the physical button on the MS120 before opening Alarm conditions.",
+        "title": "Meross Bluetooth settings",
+        "description": "Press the physical button on the device before opening Alarm conditions.",
         "menu_options": {
           "alarms": "Alarm conditions",
+          "basic_alarms": "Alarm conditions",
           "connection": "Bluetooth connection"
         }
       },
@@ -106,6 +107,15 @@
         "description": "Options for {model}",
         "data": {
           "retry_count": "Connection retry count"
+        }
+      },
+      "basic_alarms": {
+        "title": "Alarm conditions",
+        "description": "Choose when each sensor should trigger an alarm. Off disables that basic alarm. Press the button on the MS420 before saving.",
+        "data": {
+          "rain": "Rain",
+          "water_leak": "Water leak",
+          "freeze": "Freeze"
         }
       },
       "alarms": {
@@ -182,9 +192,9 @@
       "missing_limits": "Enter both limits for each enabled range and a threshold if change rate is enabled."
     },
     "abort": {
-      "alarm_unavailable": "The MS120 is unavailable. Check its Bluetooth connection and try again.",
-      "alarm_read_failed": "Could not read alarm conditions. Wake the MS120 and try again. No settings were written.",
-      "alarm_write_failed": "Could not confirm the changes. Wake the MS120 and reopen Alarm conditions to check which settings were saved."
+      "alarm_unavailable": "The device is unavailable. Check its Bluetooth connection and try again.",
+      "alarm_read_failed": "Could not read alarm conditions. Wake the device and try again. No settings were written.",
+      "alarm_write_failed": "Could not confirm the changes. Wake the device and reopen Alarm conditions to check which settings were saved."
     }
   },
   "device_automation": {

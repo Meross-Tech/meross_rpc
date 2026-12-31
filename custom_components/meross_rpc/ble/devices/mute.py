@@ -68,7 +68,12 @@ class AlarmMuteDevice(BuzzerDevice):
                 retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
             )
         else:
-            raw = await self._request_raw(query, response_tag=TAG_BUTTON_SETTINGS)
+            raw = await self._request_raw(
+                query,
+                response_tag=TAG_BUTTON_SETTINGS,
+                retry_wait_for_new_advertisement=False,
+                retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+            )
         return self._decode_mute_duration(raw)
 
     async def async_set_mute_duration(
@@ -89,7 +94,11 @@ class AlarmMuteDevice(BuzzerDevice):
             )
         else:
             raw = await self._request_raw(
-                frame, response_tag=TAG_BUTTON_SETTINGS, readback_frame=query
+                frame,
+                response_tag=TAG_BUTTON_SETTINGS,
+                readback_frame=query,
+                retry_wait_for_new_advertisement=False,
+                retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
             )
         reported = self._decode_mute_duration(raw)
         if reported != duration:
@@ -115,5 +124,7 @@ class AlarmMuteDevice(BuzzerDevice):
             raw.hex() or "<empty>",
         )
         if parse_ack_code(raw) not in (None, ACK_SUCCESS) or duration is None:
-            raise MerossBLEError(f"No supported {self.model.name} mute duration reported")
+            raise MerossBLEError(
+                f"No supported {self.model.name} mute duration reported"
+            )
         return duration

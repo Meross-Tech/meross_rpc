@@ -460,10 +460,10 @@ class MerossBLEDevice:
         reason: str,
         require_new: bool = False,
         timeout: float = GATT_ADV_WAIT_TIMEOUT,
-    ) -> None:
+    ) -> bool:
         """Wait for a live advertisement; macOS cache is not a connect window."""
         if self._wait_advertisement is None:
-            return
+            return True
         if not require_new and self._adv_is_fresh():
             _LOGGER.debug(
                 "%s: %s — heard advertisement ≤%.0fs ago, connecting",
@@ -471,20 +471,22 @@ class MerossBLEDevice:
                 reason,
                 GATT_FRESH_ADV_SECONDS,
             )
-            return
+            return True
         _LOGGER.debug(
             "%s: %s — waiting up to %.0fs for next advertisement",
             self.address,
             reason,
             timeout,
         )
-        if not await self._wait_advertisement(timeout):
-            _LOGGER.debug(
-                "%s: %s — no advertisement within %.0fs; trying cached BLEDevice",
-                self.address,
-                reason,
-                timeout,
-            )
+        if await self._wait_advertisement(timeout):
+            return True
+        _LOGGER.debug(
+            "%s: %s — no advertisement within %.0fs; skipping this operation",
+            self.address,
+            reason,
+            timeout,
+        )
+        return False
 
     async def _async_prepare_gatt_attempt(
         self,

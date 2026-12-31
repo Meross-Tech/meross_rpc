@@ -54,13 +54,11 @@ function onRoute() {
     mounted = document.createElement(shortcut);
     mounted.deviceId = id;
     const root = mounted.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${styles}</style>`;
-    if (isMs120) {
-      root.innerHTML += `<button class="entry" type="button" aria-haspopup="dialog">
+    root.innerHTML = `<style>${styles}</style>
+      <button class="entry" type="button" aria-haspopup="dialog">
         <ha-icon icon="mdi:bell-outline"></ha-icon>Alarm conditions<span aria-hidden="true">›</span>
       </button>`;
-      root.querySelector("button").onclick = () => openAlarms(root, card, entry.config_entry_id);
-    }
+    root.querySelector("button").onclick = () => openAlarms(root, card, entry.config_entry_id);
     // The card renders its header above the default slot.
     const hint = document.createElement("meross-ms120-wake-hint");
     hint.setAttribute("role", "note");

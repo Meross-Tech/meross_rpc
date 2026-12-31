@@ -91,7 +91,12 @@ class MS120Device(AlarmMuteDevice):
         query = build_display_temperature_unit_query(
             self.subdev_type, self._next_msg_id()
         )
-        raw = await self._request_raw(query, response_tag=TAG_DISPLAY_TEMPERATURE_UNIT)
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_DISPLAY_TEMPERATURE_UNIT,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
         return self._decode_display_temperature_unit(raw)
 
     async def async_set_display_temperature_unit(
@@ -105,7 +110,11 @@ class MS120Device(AlarmMuteDevice):
             self.subdev_type, self._next_msg_id()
         )
         raw = await self._request_raw(
-            frame, response_tag=TAG_DISPLAY_TEMPERATURE_UNIT, readback_frame=query
+            frame,
+            response_tag=TAG_DISPLAY_TEMPERATURE_UNIT,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
         return self._decode_display_temperature_unit(raw)
 
@@ -126,7 +135,12 @@ class MS120Device(AlarmMuteDevice):
     async def async_read_buzzer_settings(self) -> int:
         """Read the MS120 alarm sound byte."""
         query = build_buzzer_query(self.subdev_type, self._next_msg_id())
-        raw = await self._request_raw(query, response_tag=TAG_BUZZER)
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_BUZZER,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
         return self._decode_buzzer(raw)
 
     async def async_set_buzzer_settings(self, value: int) -> int:
@@ -137,7 +151,11 @@ class MS120Device(AlarmMuteDevice):
             raise MerossBLEError(f"Invalid MS120 buzzer value: {value}") from err
         query = build_buzzer_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
-            frame, response_tag=TAG_BUZZER, readback_frame=query
+            frame,
+            response_tag=TAG_BUZZER,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
         return self._decode_buzzer(raw)
 
@@ -156,7 +174,12 @@ class MS120Device(AlarmMuteDevice):
     async def async_read_display_parameter(self) -> DisplayParameter:
         """Read the measurement shown on the MS120 device screen."""
         query = build_display_parameter_query(self.subdev_type, self._next_msg_id())
-        raw = await self._request_raw(query, response_tag=TAG_PRIVATE_SETTINGS)
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_PRIVATE_SETTINGS,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
         return self._decode_display_parameter(raw)
 
     async def async_set_display_parameter(
@@ -168,7 +191,11 @@ class MS120Device(AlarmMuteDevice):
         )
         query = build_display_parameter_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
-            frame, response_tag=TAG_PRIVATE_SETTINGS, readback_frame=query
+            frame,
+            response_tag=TAG_PRIVATE_SETTINGS,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
         return self._decode_display_parameter(raw)
 
@@ -189,6 +216,13 @@ class MS120Device(AlarmMuteDevice):
     async def async_read_alarm_rules(self) -> list[AlarmRule]:
         """Discover the alarm rules actually reported by the MS120."""
         _LOGGER.debug("%s: Read alarm conditions — connecting directly", self.address)
+        if (
+            await self.async_wait_for_connect_window(
+                reason="Read alarm conditions",
+                timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+            )
+        ) is False:
+            raise MerossBLEError("MS120 did not advertise after the wake-up window")
         query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
             query,
@@ -205,6 +239,13 @@ class MS120Device(AlarmMuteDevice):
         if not rules:
             return
         _LOGGER.debug("%s: Set alarm conditions — connecting directly", self.address)
+        if (
+            await self.async_wait_for_connect_window(
+                reason="Set alarm conditions",
+                timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+            )
+        ) is False:
+            raise MerossBLEError("MS120 did not advertise after the wake-up window")
         frame = build_alarm_write(self.subdev_type, self._next_msg_id(), rules)
         query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
@@ -262,7 +303,12 @@ class MS120Device(AlarmMuteDevice):
         self, subtag: int, scale: float, label: str
     ) -> float:
         query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
-        raw = await self._request_raw(query, response_tag=TAG_SUB_PROTOCOL)
+        raw = await self._request_raw(
+            query,
+            response_tag=TAG_SUB_PROTOCOL,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+        )
         return self._decode_calibration(raw, subtag, scale, label)
 
     async def _async_set_calibration(
@@ -273,7 +319,11 @@ class MS120Device(AlarmMuteDevice):
         )
         query = build_subprotocol_query(self.subdev_type, self._next_msg_id())
         raw = await self._request_raw(
-            frame, response_tag=TAG_SUB_PROTOCOL, readback_frame=query
+            frame,
+            response_tag=TAG_SUB_PROTOCOL,
+            readback_frame=query,
+            retry_wait_for_new_advertisement=False,
+            retry_advertisement_timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
         )
         return self._decode_calibration(raw, subtag, scale, label)
 

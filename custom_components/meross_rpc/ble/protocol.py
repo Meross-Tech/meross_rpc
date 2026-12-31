@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import IntEnum
 
 from .const import (
     ACK_SUCCESS,
@@ -296,11 +297,58 @@ def parse_ms420_sensitivity(payload: bytes) -> MS420Sensitivity | None:
     return None
 
 
-def build_ms420_buzzer_query(subdev_type: int, msg_id: int) -> bytes:
-    """Query the MS420 alarm sound setting."""
+def build_ms420_alarm_query(subdev_type: int, msg_id: int) -> bytes:
+    """Query all MS420 alarm settings, including delays and sound."""
     return build_meross_frame(
         subdev_type, msg_id, build_tlv(TAG_QUERY, bytes([TAG_ALARM_CONTROL]))
     )
+
+
+class MS420AlarmMode(IntEnum):
+    """Trigger condition for one MS420 sensor."""
+
+    OFF = 0
+    DETECTED = 1
+    NOT_DETECTED = 2
+
+
+@dataclass(frozen=True, slots=True)
+class MS420BasicAlarms:
+    """MS420 function 2 packs three conditions and two reserved bits."""
+
+    rain: MS420AlarmMode
+    water_leak: MS420AlarmMode
+    freeze: MS420AlarmMode
+    reserved: int
+
+    @property
+    def value(self) -> int:
+        return self.reserved | self.rain | (self.water_leak << 2) | (self.freeze << 4)
+
+
+def build_ms420_basic_alarms_write(
+    subdev_type: int, msg_id: int, alarms: MS420BasicAlarms
+) -> bytes:
+    """Write just the basic alarm conditions."""
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_ALARM_CONTROL, bytes([2, alarms.value]))
+    )
+
+
+def parse_ms420_basic_alarms(payload: bytes) -> MS420BasicAlarms | None:
+    """Reject missing, ambiguous or unsupported sensor modes."""
+    value = _ms420_alarm_function(payload, 2)
+    if value is None:
+        return None
+    try:
+        return MS420BasicAlarms(
+            rain=MS420AlarmMode(value & 3),
+            water_leak=MS420AlarmMode((value >> 2) & 3),
+            freeze=MS420AlarmMode((value >> 4) & 3),
+            reserved=value & 0xC0,
+        )
+    except ValueError:
+        return None
 
 
 def build_ms420_detection_delay_write(
@@ -345,17 +393,25 @@ def build_ms420_buzzer_write(subdev_type: int, msg_id: int, value: int) -> bytes
     )
 
 
-def parse_ms420_buzzer(payload: bytes) -> int | None:
-    """Decode the MS420 alarm sound byte from a 0x27 function/value list."""
+def _ms420_alarm_function(payload: bytes, key: int) -> int | None:
+    """Extract a single unambiguous value from the 0x27 function list."""
     found: int | None = None
     for tag, data in iter_tlvs(payload):
-        if tag != TAG_ALARM_CONTROL or len(data) % 2:
+        if tag != TAG_ALARM_CONTROL:
             continue
+        if len(data) % 2:
+            return None
         for function, value in zip(data[::2], data[1::2], strict=True):
-            if function == 0x03:
+            if function == key:
                 if found is not None:
                     return None
                 found = value
+    return found
+
+
+def parse_ms420_buzzer(payload: bytes) -> int | None:
+    """Decode the MS420 alarm sound byte from a 0x27 function/value list."""
+    found = _ms420_alarm_function(payload, 3)
     if found is None:
         return None
     if not _valid_buzzer_sound(found, MerossModel.MS420):
