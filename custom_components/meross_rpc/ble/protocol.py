@@ -326,6 +326,9 @@ class MS420BasicAlarms:
         return self.reserved | self.rain | (self.water_leak << 2) | (self.freeze << 4)
 
 
+MS420CustomAlarm = MS420BasicAlarms
+
+
 def build_ms420_basic_alarms_write(
     subdev_type: int, msg_id: int, alarms: MS420BasicAlarms
 ) -> bytes:
@@ -342,6 +345,37 @@ def parse_ms420_basic_alarms(payload: bytes) -> MS420BasicAlarms | None:
         return None
     try:
         return MS420BasicAlarms(
+            rain=MS420AlarmMode(value & 3),
+            water_leak=MS420AlarmMode((value >> 2) & 3),
+            freeze=MS420AlarmMode((value >> 4) & 3),
+            reserved=value & 0xC0,
+        )
+    except ValueError:
+        return None
+
+
+def build_ms420_custom_alarm_write(
+    subdev_type: int, msg_id: int, function: int, alarm: MS420CustomAlarm
+) -> bytes:
+    """Write one MS420 custom alarm condition bitmap (functions 5 to 7)."""
+    if function not in (5, 6, 7):
+        raise ValueError(f"Invalid MS420 custom alarm function: {function}")
+    return build_meross_frame(
+        subdev_type, msg_id, build_tlv(TAG_ALARM_CONTROL, bytes([function, alarm.value]))
+    )
+
+
+def parse_ms420_custom_alarm(
+    payload: bytes, function: int
+) -> MS420CustomAlarm | None:
+    """Decode one MS420 custom alarm condition bitmap."""
+    if function not in (5, 6, 7):
+        return None
+    value = _ms420_alarm_function(payload, function)
+    if value is None:
+        return None
+    try:
+        return MS420CustomAlarm(
             rain=MS420AlarmMode(value & 3),
             water_leak=MS420AlarmMode((value >> 2) & 3),
             freeze=MS420AlarmMode((value >> 4) & 3),

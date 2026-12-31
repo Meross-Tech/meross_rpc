@@ -99,6 +99,7 @@
         "menu_options": {
           "alarms": "Alarm conditions",
           "basic_alarms": "Alarm conditions",
+          "custom_alarms": "Custom alarms",
           "connection": "Bluetooth connection"
         }
       },
@@ -116,6 +117,27 @@
           "rain": "Rain",
           "water_leak": "Water leak",
           "freeze": "Freeze"
+        }
+      },
+      "custom_alarms": {
+        "title": "Custom alarms",
+        "description": "Configure up to three device-side alert conditions. Names are saved locally in Home Assistant. Enable an alert and choose at least one condition before saving. Press the button on the MS420 before saving.",
+        "data": {
+          "custom_1_enabled": "Enable Alert 1",
+          "custom_1_name": "Alert 1 name",
+          "custom_1_rain": "Rain",
+          "custom_1_water_leak": "Water leak",
+          "custom_1_freeze": "Freeze",
+          "custom_2_enabled": "Enable Alert 2",
+          "custom_2_name": "Alert 2 name",
+          "custom_2_rain": "Rain",
+          "custom_2_water_leak": "Water leak",
+          "custom_2_freeze": "Freeze",
+          "custom_3_enabled": "Enable Alert 3",
+          "custom_3_name": "Alert 3 name",
+          "custom_3_rain": "Rain",
+          "custom_3_water_leak": "Water leak",
+          "custom_3_freeze": "Freeze"
         }
       },
       "alarms": {
@@ -189,7 +211,8 @@
     "error": {
       "invalid_range": "The lower limit must not exceed the upper limit.",
       "invalid_precision": "Use whole seconds, whole percentages for relative humidity and at most one decimal place for other measurements.",
-      "missing_limits": "Enter both limits for each enabled range and a threshold if change rate is enabled."
+      "missing_limits": "Enter both limits for each enabled range and a threshold if change rate is enabled.",
+      "custom_alarm_condition_required": "Choose Detected or Not detected for at least one condition."
     },
     "abort": {
       "alarm_unavailable": "The device is unavailable. Check its Bluetooth connection and try again.",

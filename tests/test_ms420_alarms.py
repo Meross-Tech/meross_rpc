@@ -16,10 +16,14 @@ from custom_components.meross_rpc.ble.const import SUBDEV_MS420, MerossModel
 from custom_components.meross_rpc.ble.devices import base
 from custom_components.meross_rpc.ble.devices.ms420 import MS420Device
 from custom_components.meross_rpc.ble.protocol import (
+    MS420AlarmMode,
+    MS420BasicAlarms,
     build_meross_frame,
     build_ms420_basic_alarms_write,
+    build_ms420_custom_alarm_write,
     build_tlv,
     parse_ms420_basic_alarms,
+    parse_ms420_custom_alarm,
 )
 from custom_components.meross_rpc.config_flow import MerossBluetoothOptionsFlow
 
@@ -83,10 +87,39 @@ class MS420AlarmTests(unittest.IsolatedAsyncioTestCase):
                 write = build_ms420_basic_alarms_write(SUBDEV_MS420, 2, alarms)
                 self.assertEqual(write[7:-4], bytes([0x27, 0, 2, 2, value]))
 
+    def test_custom_alarm_function_round_trip(self) -> None:
+        alarm = MS420BasicAlarms(
+            rain=MS420AlarmMode.DETECTED,
+            water_leak=MS420AlarmMode.NOT_DETECTED,
+            freeze=MS420AlarmMode.OFF,
+            reserved=0xC0,
+        )
+        write = build_ms420_custom_alarm_write(SUBDEV_MS420, 1, 5, alarm)
+        self.assertEqual(write[7:-4], bytes([0x27, 0, 2, 5, alarm.value]))
+        report = build_meross_frame(
+            SUBDEV_MS420, 1, build_tlv(0x27, bytes([5, alarm.value]))
+        )
+        self.assertEqual(parse_ms420_custom_alarm(report, 5), alarm)
+
+    async def test_custom_alarm_flow_uses_local_names(self) -> None:
+        self.replies = [settings(0x09)]
+        editor = await self.flow.async_step_custom_alarms()
+        self.assertEqual(editor["step_id"], "custom_alarms")
+        fields = to_field_list(editor["data_schema"], custom_serializer=custom_serializer)
+        defaults = {field["name"]: field["default"] for field in fields}
+        result = await self.flow.async_step_custom_alarms(editor["data_schema"](defaults))
+        self.assertEqual(result["type"], FlowResultType.CREATE_ENTRY)
+        self.assertEqual(
+            result["data"]["ms420_custom_alarm_names"],
+            ["Alert 1", "Alert 2", "Alert 3"],
+        )
+
     async def test_protocol_example_and_unchanged_form(self) -> None:
         self.replies = [settings(0x09)]
         menu = await self.flow.async_step_init()
-        self.assertEqual(menu["menu_options"], ["basic_alarms", "connection"])
+        self.assertEqual(
+            menu["menu_options"], ["basic_alarms", "custom_alarms", "connection"]
+        )
         self.assertEqual(self.sent, [])
         editor = await self.flow.async_step_basic_alarms()
         self.assertEqual(editor["step_id"], "basic_alarms")

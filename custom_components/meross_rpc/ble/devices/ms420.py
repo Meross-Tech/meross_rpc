@@ -20,6 +20,7 @@ from ..protocol import (
     build_ms420_alarm_query,
     build_ms420_basic_alarms_write,
     build_ms420_buzzer_write,
+    build_ms420_custom_alarm_write,
     build_ms420_detection_delay_write,
     build_ms420_sensitivity_query,
     build_ms420_sensitivity_write,
@@ -27,6 +28,7 @@ from ..protocol import (
     parse_ack_code,
     parse_ms420_basic_alarms,
     parse_ms420_buzzer,
+    parse_ms420_custom_alarm,
     parse_ms420_detection_delays,
     parse_ms420_sensitivity,
 )
@@ -196,6 +198,42 @@ class MS420Device(AlarmMuteDevice):
         _LOGGER.debug(
             "%s: MS420 basic alarms confirmed: %#04x", self.address, reported.value
         )
+
+    async def async_read_custom_alarms(self) -> tuple[MS420BasicAlarms, ...]:
+        """Read the three custom alarm condition bitmaps."""
+        if (
+            await self.async_wait_for_connect_window(
+                reason="Read MS420 custom alarms",
+                timeout=GATT_MANUAL_RETRY_ADV_WAIT_TIMEOUT,
+            )
+        ) is False:
+            raise MerossBLEError("MS420 did not advertise after the wake-up window")
+        raw = await self._async_alarm_settings(force_refresh=True)
+        alarms = tuple(parse_ms420_custom_alarm(raw, function) for function in (5, 6, 7))
+        if any(alarm is None for alarm in alarms):
+            raise MerossBLEError(
+                f"MS420 custom alarms were not reported (notify={raw.hex() or '<empty>'})"
+            )
+        return alarms  # type: ignore[return-value]
+
+    async def async_set_custom_alarms(
+        self, alarms: tuple[MS420BasicAlarms, ...]
+    ) -> None:
+        """Write and confirm each custom alarm condition bitmap."""
+        if len(alarms) != 3:
+            raise MerossBLEError("MS420 requires exactly three custom alarms")
+        for function, alarm in zip((5, 6, 7), alarms, strict=True):
+            frame = build_ms420_custom_alarm_write(
+                self.subdev_type, self._next_msg_id(), function, alarm
+            )
+            raw = await self._async_alarm_settings(frame)
+            reported = parse_ms420_custom_alarm(raw, function)
+            if reported != alarm:
+                detail = f"{reported.value:#04x}" if reported else "missing"
+                raise MerossBLEError(
+                    f"MS420 custom alarm {function - 4} mismatch: "
+                    f"expected {alarm.value:#04x}, reported {detail}"
+                )
 
     @staticmethod
     def _decode_basic_alarms(raw: bytes) -> MS420BasicAlarms:

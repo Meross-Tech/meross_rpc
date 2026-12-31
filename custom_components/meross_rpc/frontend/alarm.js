@@ -1,3 +1,5 @@
+import { styles } from "./styles.js";
+
 const endpoint = "config/config_entries/options/flow";
 
 function renderBasicAlarms(fields, text) {
@@ -13,6 +15,36 @@ function renderBasicAlarms(fields, text) {
     }
     label.append(text(`step.basic_alarms.data.${field.name}`) || field.name.replaceAll("_", " "), select);
     section.append(label);
+  }
+  return section;
+}
+
+function renderCustomAlarms(fields, text) {
+  const section = document.createElement("section");
+  section.className = "custom-alarms";
+  for (let index = 1; index <= 3; index++) {
+    const group = document.createElement("section");
+    const heading = document.createElement("h3");
+    heading.textContent = `Alert ${index}`;
+    group.append(heading);
+    for (const field of fields.filter((item) => item.name.startsWith(`custom_${index}_`))) {
+      const label = document.createElement("label");
+      const input = field.type === "select" ? document.createElement("select") : document.createElement("input");
+      input.name = field.name;
+      input.required = field.name.endsWith("_name");
+      if (field.type === "select") {
+        for (const [value, name] of field.options) input.add(new Option(name, value, value === field.default, value === field.default));
+      } else if (field.type === "boolean") {
+        input.type = "checkbox";
+        input.checked = field.default;
+      } else {
+        input.type = "text";
+        input.value = field.default ?? "";
+      }
+      label.append(text(`step.custom_alarms.data.${field.name}`) || field.name.replaceAll("_", " "), input);
+      group.append(label);
+    }
+    section.append(group);
   }
   return section;
 }
@@ -75,10 +107,18 @@ function readSettings(main) {
   return data;
 }
 
-export async function openAlarms(root, card, entryId) {
-  if (root.querySelector("dialog")) return;
+export async function openAlarms(root, card, entryId, requestedStep) {
+  const existingHost = root.__merossDialogHost;
+  if (existingHost?.isConnected) {
+    if (existingHost.shadowRoot?.querySelector("dialog")?.open) return;
+    existingHost.remove();
+  }
   const hass = card.hass;
-  const dialog = document.createElement("dialog");
+  const host = document.createElement("div");
+  host.dataset.merossDialog = "alarm";
+  host.attachShadow({ mode: "open" }).innerHTML = `<style>${styles}</style><dialog></dialog>`;
+  const dialog = host.shadowRoot.querySelector("dialog");
+  root.__merossDialogHost = host;
   dialog.setAttribute("aria-labelledby", "title");
   dialog.innerHTML = `<form>
     <h2 id="title">Alarm conditions</h2><main></main>
@@ -93,6 +133,10 @@ export async function openAlarms(root, card, entryId) {
   let url;
   let step;
   let busy = true;
+  const expiry = setTimeout(() => {
+    busy = false;
+    if (dialog.open) dialog.close();
+  }, 120000);
   const cleanup = () => {
     if (url && !busy) {
       hass.callApi("DELETE", url).catch(() => {});
@@ -104,8 +148,13 @@ export async function openAlarms(root, card, entryId) {
     dialog.close();
   };
   dialog.oncancel = (event) => { if (cancel.disabled) event.preventDefault(); };
-  dialog.onclose = () => { cleanup(); dialog.remove(); };
-  root.append(dialog);
+  dialog.onclose = () => {
+    clearTimeout(expiry);
+    cleanup();
+    if (root.__merossDialogHost === host) root.__merossDialogHost = undefined;
+    host.remove();
+  };
+  document.body.append(host);
   dialog.showModal();
 
   function finish(message, error) {
@@ -132,7 +181,8 @@ export async function openAlarms(root, card, entryId) {
         if (!menu.flow_id) throw new Error("Missing options flow ID");
         url = `${endpoint}/${menu.flow_id}`;
         if (!dialog.open) return;
-        step = menu.menu_options?.find((id) => id === "alarms" || id === "basic_alarms");
+        step = requestedStep && menu.menu_options?.includes(requestedStep) ? requestedStep :
+          menu.menu_options?.find((id) => id === "alarms" || id === "basic_alarms");
         if (!step) throw new Error("Missing alarms menu");
       }
       const result = await hass.callApi("POST", url, settings ?? { next_step_id: step });
@@ -153,6 +203,10 @@ export async function openAlarms(root, card, entryId) {
         hint.textContent = text("step.basic_alarms.description") ||
           "Choose when each sensor should trigger an alarm. Press the MS420 button before saving.";
         main.append(hint, renderBasicAlarms(result.data_schema, text));
+      } else if (step === "custom_alarms") {
+        hint.textContent = text("step.custom_alarms.description") ||
+          "Enable an alert and choose at least one condition. Press the MS420 button before saving.";
+        main.append(hint, renderCustomAlarms(result.data_schema, text));
       } else {
         hint.textContent = "A range alarm triggers inside the limits after the delay.";
         main.append(hint, ...result.data_schema.map((s) => renderSection(s, text)));
@@ -173,7 +227,13 @@ export async function openAlarms(root, card, entryId) {
   form.onsubmit = (event) => {
     event.preventDefault();
     if (busy || save.disabled || save.hidden) return;
-    const data = step === "basic_alarms" ? Object.fromEntries(new FormData(form)) : readSettings(main);
+    const data = step === "basic_alarms" || step === "custom_alarms" ?
+      Object.fromEntries(new FormData(form)) : readSettings(main);
+    if (step === "custom_alarms") {
+      for (const input of form.querySelectorAll("input[type=checkbox]")) {
+        data[input.name] = input.checked;
+      }
+    }
     main.inert = cancel.disabled = save.disabled = true;
     status.className = "";
     status.textContent = "Saving and checking the device…";

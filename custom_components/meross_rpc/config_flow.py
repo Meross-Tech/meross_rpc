@@ -657,6 +657,7 @@ class MerossBluetoothOptionsFlow(OptionsFlow):
 
     _alarm_form: AlarmForm
     _basic_alarms: MS420BasicAlarms
+    _custom_alarms: tuple[MS420BasicAlarms, ...]
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -664,8 +665,12 @@ class MerossBluetoothOptionsFlow(OptionsFlow):
         model = self.config_entry.data.get(CONF_MODEL)
         if model in (MerossModel.MS120, MerossModel.MS420):
             alarm_step = "basic_alarms" if model == MerossModel.MS420 else "alarms"
+            menu_options = [alarm_step]
+            if model == MerossModel.MS420:
+                menu_options.append("custom_alarms")
+            menu_options.append("connection")
             return self.async_show_menu(
-                step_id="init", menu_options=[alarm_step, "connection"]
+                step_id="init", menu_options=menu_options
             )
         return await self.async_step_connection(user_input)
 
@@ -740,6 +745,97 @@ class MerossBluetoothOptionsFlow(OptionsFlow):
                 LOGGER.warning("Could not confirm MS420 basic alarms: %s", err)
                 return self.async_abort(reason="alarm_write_failed")
         return self.async_create_entry(title="", data=entry.options)
+
+    async def async_step_custom_alarms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the three MS420 device-side custom alarm conditions."""
+        entry = self.config_entry
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="alarm_unavailable")
+        device = entry.runtime_data.device
+        if user_input is None:
+            try:
+                self._custom_alarms = await device.async_read_custom_alarms()
+            except MerossBLEError as err:
+                LOGGER.warning("Could not read MS420 custom alarms: %s", err)
+                return self.async_abort(reason="alarm_read_failed")
+            saved_names = entry.options.get("ms420_custom_alarm_names", [])
+            if not isinstance(saved_names, list) or len(saved_names) != 3:
+                saved_names = [f"Alert {index}" for index in range(1, 4)]
+            modes = vol.In(
+                {"off": "Off", "detected": "Detected", "not_detected": "Not detected"}
+            )
+            schema: dict[Any, Any] = {}
+            for index, alarm in enumerate(self._custom_alarms, 1):
+                prefix = f"custom_{index}"
+                enabled = alarm.value & 0x3F != 0
+                schema[vol.Required(f"{prefix}_enabled", default=enabled)] = bool
+                schema[vol.Required(f"{prefix}_name", default=saved_names[index - 1])] = vol.All(
+                    vol.Coerce(str), vol.Length(min=1, max=32)
+                )
+                for key, mode in (
+                    ("rain", alarm.rain),
+                    ("water_leak", alarm.water_leak),
+                    ("freeze", alarm.freeze),
+                ):
+                    schema[vol.Required(f"{prefix}_{key}", default=mode.name.lower())] = modes
+            return self.async_show_form(
+                step_id="custom_alarms", data_schema=vol.Schema(schema), last_step=True
+            )
+
+        alarms: list[MS420BasicAlarms] = []
+        errors: dict[str, str] = {}
+        for index in range(1, 4):
+            prefix = f"custom_{index}"
+            enabled = bool(user_input[f"{prefix}_enabled"])
+            values = {
+                key: MS420AlarmMode[user_input[f"{prefix}_{key}"].upper()]
+                for key in ("rain", "water_leak", "freeze")
+            }
+            if enabled and not any(value is not MS420AlarmMode.OFF for value in values.values()):
+                errors[f"{prefix}_enabled"] = "custom_alarm_condition_required"
+            alarms.append(
+                MS420BasicAlarms(
+                    rain=values["rain"] if enabled else MS420AlarmMode.OFF,
+                    water_leak=values["water_leak"] if enabled else MS420AlarmMode.OFF,
+                    freeze=values["freeze"] if enabled else MS420AlarmMode.OFF,
+                    reserved=self._custom_alarms[index - 1].reserved,
+                )
+            )
+        if errors:
+            modes = vol.In(
+                {"off": "Off", "detected": "Detected", "not_detected": "Not detected"}
+            )
+            schema: dict[Any, Any] = {}
+            for index in range(1, 4):
+                prefix = f"custom_{index}"
+                schema[vol.Required(f"{prefix}_enabled", default=user_input[f"{prefix}_enabled"])] = bool
+                schema[vol.Required(f"{prefix}_name", default=user_input[f"{prefix}_name"])] = vol.All(
+                    vol.Coerce(str), vol.Length(min=1, max=32)
+                )
+                for key in ("rain", "water_leak", "freeze"):
+                    field = f"{prefix}_{key}"
+                    schema[vol.Required(field, default=user_input[field])] = modes
+            return self.async_show_form(
+                step_id="custom_alarms",
+                data_schema=vol.Schema(schema),
+                errors=errors,
+                last_step=True,
+            )
+        if tuple(alarms) != self._custom_alarms:
+            try:
+                await device.async_set_custom_alarms(tuple(alarms))
+            except MerossBLEError as err:
+                LOGGER.warning("Could not confirm MS420 custom alarms: %s", err)
+                return self.async_abort(reason="alarm_write_failed")
+        options = {
+            **entry.options,
+            "ms420_custom_alarm_names": [
+                user_input[f"custom_{index}_name"] for index in range(1, 4)
+            ],
+        }
+        return self.async_create_entry(title="", data=options)
 
     async def async_step_alarms(
         self, user_input: dict[str, Any] | None = None

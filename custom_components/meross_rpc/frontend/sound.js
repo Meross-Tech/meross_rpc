@@ -1,6 +1,16 @@
+import { styles } from "./styles.js";
+
 function openSound(root, card, ids) {
-  if (root.querySelector("dialog")) return;
-  const dialog = document.createElement("dialog");
+  const existingHost = root.__merossDialogHost;
+  if (existingHost?.isConnected) {
+    if (existingHost.shadowRoot?.querySelector("dialog")?.open) return;
+    existingHost.remove();
+  }
+  const host = document.createElement("div");
+  host.dataset.merossDialog = "sound";
+  host.attachShadow({ mode: "open" }).innerHTML = `<style>${styles}</style><dialog></dialog>`;
+  const dialog = host.shadowRoot.querySelector("dialog");
+  root.__merossDialogHost = host;
   dialog.className = "sound";
   dialog.setAttribute("aria-labelledby", "sound-title");
   dialog.innerHTML = `<h2 id="sound-title">Sound setting
@@ -15,6 +25,9 @@ function openSound(root, card, ids) {
   const select = dialog.querySelector("select");
   const status = dialog.querySelector("[role=status]");
   const [close, test, save] = dialog.querySelectorAll("button");
+  const expiry = setTimeout(() => {
+    if (dialog.open) dialog.close();
+  }, 120000);
   const state = card.hass.states[ids.select];
   const options = state?.attributes.options ?? [];
   if (!options.includes(state?.state)) select.add(new Option("Choose a sound", ""));
@@ -60,7 +73,11 @@ function openSound(root, card, ids) {
   }
   close.onclick = () => dialog.close();
   dialog.oncancel = (event) => { if (close.disabled) event.preventDefault(); };
-  dialog.onclose = () => dialog.remove();
+  dialog.onclose = () => {
+    clearTimeout(expiry);
+    if (root.__merossDialogHost === host) root.__merossDialogHost = undefined;
+    host.remove();
+  };
   select.onchange = () => {
     status.className = "";
     status.textContent = select.value === "no_sound" ? "Save to mute alarm sounds." : "";
@@ -69,7 +86,7 @@ function openSound(root, card, ids) {
   test.onclick = () => perform("test");
   save.onclick = () => perform("save");
   update();
-  root.append(dialog);
+  document.body.append(host);
   dialog.showModal();
 }
 

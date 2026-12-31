@@ -30,7 +30,7 @@ function onRoute() {
     mounted.restoreSound?.();
     mounted.restoreMute?.();
     mounted.wakeHint.remove();
-    mounted.shadowRoot.querySelector("dialog")?.close();
+    mounted.shadowRoot.__merossDialogHost?.shadowRoot.querySelector("dialog")?.close();
     mounted.remove();
     mounted = undefined;
   }
@@ -57,8 +57,14 @@ function onRoute() {
     root.innerHTML = `<style>${styles}</style>
       <button class="entry" type="button" aria-haspopup="dialog">
         <ha-icon icon="mdi:bell-outline"></ha-icon>Alarm conditions<span aria-hidden="true">›</span>
-      </button>`;
-    root.querySelector("button").onclick = () => openAlarms(root, card, entry.config_entry_id);
+      </button>
+      ${isMs420 ? `<button class="entry" type="button" aria-haspopup="dialog">
+        <ha-icon icon="mdi:bell-plus-outline"></ha-icon>Custom alarms<span aria-hidden="true">›</span>
+      </button>` : ""}`;
+    const [alarmButton, customAlarmButton] = root.querySelectorAll("button");
+    alarmButton.onclick = () => openAlarms(root, card, entry.config_entry_id);
+    customAlarmButton?.addEventListener("click", () =>
+      openAlarms(root, card, entry.config_entry_id, "custom_alarms"));
     // The card renders its header above the default slot.
     const hint = document.createElement("meross-ms120-wake-hint");
     hint.setAttribute("role", "note");
